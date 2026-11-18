@@ -1,0 +1,330 @@
+"""YouTube Data API v3 + YouTube Analytics API v2 integration.
+
+* OAuth 2.0 installed-app credentials with automatic token refresh.
+* Channel analytics and public music-trend collection (read-only).
+* Resumable, retrying uploads that are ALWAYS `privacyStatus=private`
+  with no `publishAt`, plus post-upload privacy verification.
+* Duplicate-upload prevention via a per-source tag on uploaded videos.
+"""
+from __future__ import annotations
+
+import http.client
+import json
+import logging
+import random
+import time
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Any, Callable
+
+from ..config import settings
+
+log = logging.getLogger("youtube")
+
+SCOPES = [
+    "https://www.googleapis.com/auth/youtube.upload",
+    "https://www.googleapis.com/auth/youtube.readonly",
+    "https://www.googleapis.com/auth/yt-analytics.readonly",
+]
+RETRIABLE_STATUS = {429, 500, 502, 503, 504}
+RETRIABLE_EXC = (http.client.HTTPException, ConnectionError, TimeoutError, OSError)
+SOURCE_TAG_PREFIX = "iksrc"
+
+
+class YouTubeAuthError(RuntimeError):
+    """Raised when OAuth credentials are missing/invalid — needs user action."""
+
+
+def source_tag(source_video_id: str) -> str:
+    return f"{SOURCE_TAG_PREFIX}{source_video_id}".lower().replace("-", "_")
+
+
+def load_credentials(interactive: bool = False):
+    from google.auth.exceptions import RefreshError
+    from google.auth.transport.requests import Request
+    from google.oauth2.credentials import Credentials
+
+    token = settings.google_token_file
+    creds = None
+    if token.exists():
+        creds = Credentials.from_authorized_user_file(str(token), SCOPES)
+    if creds and creds.valid:
+        return creds
+    if creds and creds.expired and creds.refresh_token:
+        try:
+            creds.refresh(Request())
+            _save_token(creds)
+            log.info("YouTube OAuth access token refreshed")
+            return creds
+        except RefreshError as e:
+            if not interactive:
+                raise YouTubeAuthError(f"OAuth token refresh failed; re-run scripts/authorize_youtube.py ({e})") from e
+    if not interactive:
+        raise YouTubeAuthError("YouTube OAuth token not found; run: .venv/bin/python scripts/authorize_youtube.py")
+    if not settings.google_client_secrets.exists():
+        raise YouTubeAuthError(f"OAuth client secrets file missing: {settings.google_client_secrets}")
+    from google_auth_oauthlib.flow import InstalledAppFlow
+
+    flow = InstalledAppFlow.from_client_secrets_file(str(settings.google_client_secrets), SCOPES)
+    creds = flow.run_local_server(host="localhost", port=0, open_browser=True,
+                                  authorization_prompt_message="Opening browser for Google authorization...")
+    _save_token(creds)
+    return creds
+
+
+def _save_token(creds) -> None:
+    path: Path = settings.google_token_file
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(creds.to_json())
+    path.chmod(0o600)
+
+
+def with_retries(fn: Callable[[], Any], what: str, attempts: int = 5) -> Any:
+    """Exponential backoff for rate limits (429/403 quota-rate) and 5xx/network errors."""
+    from googleapiclient.errors import HttpError
+
+    for i in range(attempts):
+        try:
+            return fn()
+        except HttpError as e:
+            status = getattr(e.resp, "status", 0)
+            reason = str(e)
+            rate = status == 403 and ("rateLimitExceeded" in reason or "userRateLimitExceeded" in reason)
+            if (status in RETRIABLE_STATUS or rate) and i < attempts - 1:
+                wait = min(60, (2 ** i) + random.random())
+                log.warning("%s: HTTP %s, retrying in %.1fs", what, status, wait)
+                time.sleep(wait)
+                continue
+            raise
+        except RETRIABLE_EXC as e:
+            if i < attempts - 1:
+                wait = min(60, (2 ** i) + random.random())
+                log.warning("%s: network error %s, retrying in %.1fs", what, e, wait)
+                time.sleep(wait)
+                continue
+            raise
+
+
+class YouTubeService:
+    def __init__(self, creds=None, data_api=None, analytics_api=None, public_api=None):
+        self._creds = creds
+        self._data = data_api
+        self._analytics = analytics_api
+        self._public = public_api
+
+    # ---------------------------------------------------------------- clients
+    def _credentials(self):
+        if self._creds is None:
+            self._creds = load_credentials(interactive=False)
+        return self._creds
+
+    @property
+    def data(self):
+        if self._data is None:
+            from googleapiclient.discovery import build
+            self._data = build("youtube", "v3", credentials=self._credentials(), cache_discovery=False)
+        return self._data
+
+    @property
+    def analytics(self):
+        if self._analytics is None:
+            from googleapiclient.discovery import build
+            self._analytics = build("youtubeAnalytics", "v2", credentials=self._credentials(), cache_discovery=False)
+        return self._analytics
+
+    @property
+    def public(self):
+        """Data API client for public reads: API key if configured, else OAuth."""
+        if self._public is None:
+            if settings.youtube_api_key:
+                from googleapiclient.discovery import build
+                self._public = build("youtube", "v3", developerKey=settings.youtube_api_key, cache_discovery=False)
+            else:
+                self._public = self.data
+        return self._public
+
+    @staticmethod
+    def oauth_available() -> bool:
+        return settings.google_token_file.exists()
+
+    def public_available(self) -> bool:
+        return bool(settings.youtube_api_key) or self.oauth_available() or self._public is not None
+
+    # ---------------------------------------------------------------- channel
+    def my_channel(self) -> dict:
+        resp = with_retries(lambda: self.data.channels().list(part="id,snippet,contentDetails,statistics", mine=True).execute(),
+                            "channels.list")
+        items = resp.get("items", [])
+        if not items:
+            raise YouTubeAuthError("Authorized Google account has no YouTube channel")
+        it = items[0]
+        return {
+            "id": it["id"],
+            "title": it["snippet"].get("title"),
+            "custom_url": it["snippet"].get("customUrl"),
+            "uploads_playlist": it.get("contentDetails", {}).get("relatedPlaylists", {}).get("uploads"),
+            "statistics": it.get("statistics", {}),
+        }
+
+    def video_details(self, video_ids: list[str]) -> dict[str, dict]:
+        out: dict[str, dict] = {}
+        for i in range(0, len(video_ids), 50):
+            chunk = video_ids[i:i + 50]
+            resp = with_retries(lambda: self.public.videos().list(
+                part="snippet,contentDetails,statistics,status", id=",".join(chunk), maxResults=50).execute(),
+                "videos.list")
+            for it in resp.get("items", []):
+                out[it["id"]] = it
+        return out
+
+    # -------------------------------------------------------------- analytics
+    def channel_analytics(self, days: int = 365) -> dict:
+        end = date.today()
+        start = end - timedelta(days=days)
+        per_video = with_retries(lambda: self.analytics.reports().query(
+            ids="channel==MINE", startDate=start.isoformat(), endDate=end.isoformat(),
+            metrics="views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,shares,subscribersGained",
+            dimensions="video", sort="-views", maxResults=200).execute(), "analytics.video")
+        totals = with_retries(lambda: self.analytics.reports().query(
+            ids="channel==MINE", startDate=start.isoformat(), endDate=end.isoformat(),
+            metrics="views,estimatedMinutesWatched,averageViewDuration,subscribersGained").execute(), "analytics.totals")
+        try:
+            traffic = with_retries(lambda: self.analytics.reports().query(
+                ids="channel==MINE", startDate=start.isoformat(), endDate=end.isoformat(),
+                metrics="views", dimensions="creatorContentType", sort="-views").execute(), "analytics.contentType")
+        except Exception as e:  # dimension may be unavailable for some channels
+            log.info("Content-type analytics unavailable: %s", e)
+            traffic = None
+
+        def rows(report):
+            if not report:
+                return []
+            heads = [h["name"] for h in report.get("columnHeaders", [])]
+            return [dict(zip(heads, r)) for r in report.get("rows", []) or []]
+
+        return {
+            "period": {"start": start.isoformat(), "end": end.isoformat()},
+            "totals": (rows(totals) or [{}])[0],
+            "per_video": {r["video"]: {k: v for k, v in r.items() if k != "video"} for r in rows(per_video)},
+            "by_content_type": rows(traffic),
+            "source": "YouTube Analytics API v2 (channel==MINE)",
+        }
+
+    # ----------------------------------------------------------------- trends
+    def music_trends(self, regions: list[str], max_results: int = 20) -> dict:
+        out: dict[str, Any] = {"source": "YouTube Data API v3 videos.list chart=mostPopular, videoCategoryId=10 (Music)",
+                               "regions": {}}
+        for region in regions:
+            try:
+                resp = with_retries(lambda: self.public.videos().list(
+                    part="snippet,statistics,contentDetails", chart="mostPopular", regionCode=region,
+                    videoCategoryId="10", maxResults=max_results).execute(), f"trends.{region}")
+            except Exception as e:
+                out["regions"][region] = {"error": str(e)[:300]}
+                continue
+            items = []
+            for it in resp.get("items", []):
+                sn, st = it.get("snippet", {}), it.get("statistics", {})
+                items.append({
+                    "title": sn.get("title"),
+                    "channel": sn.get("channelTitle"),
+                    "published_at": sn.get("publishedAt"),
+                    "tags": (sn.get("tags") or [])[:10],
+                    "view_count": int(st.get("viewCount", 0) or 0),
+                    "like_count": int(st.get("likeCount", 0) or 0),
+                    "duration": it.get("contentDetails", {}).get("duration"),
+                })
+            out["regions"][region] = {"items": items}
+        return out
+
+    # ----------------------------------------------------------------- upload
+    def find_existing_upload(self, source_video_id: str, uploads_playlist: str | None = None, scan: int = 100) -> str | None:
+        """Return the ID of an already-uploaded Short made from this source, if any."""
+        if not uploads_playlist:
+            uploads_playlist = self.my_channel()["uploads_playlist"]
+        tag = source_tag(source_video_id)
+        ids: list[str] = []
+        page = None
+        while len(ids) < scan:
+            resp = with_retries(lambda: self.data.playlistItems().list(
+                part="contentDetails", playlistId=uploads_playlist, maxResults=50, pageToken=page).execute(),
+                "playlistItems.list")
+            ids += [i["contentDetails"]["videoId"] for i in resp.get("items", [])]
+            page = resp.get("nextPageToken")
+            if not page:
+                break
+        for i in range(0, len(ids), 50):
+            chunk = ids[i:i + 50]
+            resp = with_retries(lambda: self.data.videos().list(part="snippet", id=",".join(chunk)).execute(),
+                                "videos.list(dup-check)")
+            for it in resp.get("items", []):
+                tags = [t.lower() for t in it.get("snippet", {}).get("tags", []) or []]
+                if tag in tags:
+                    return it["id"]
+        return None
+
+    @staticmethod
+    def build_upload_body(title: str, description: str, tags: list[str], source_video_id: str) -> dict:
+        body = {
+            "snippet": {
+                "title": title[:100],
+                "description": description[:5000],
+                "tags": (tags + [source_tag(source_video_id)])[:30],
+                "categoryId": settings.youtube_category_id,
+            },
+            "status": {
+                "privacyStatus": "private",   # hard requirement: never public/unlisted
+                "selfDeclaredMadeForKids": False,
+                "embeddable": True,
+            },
+        }
+        assert "publishAt" not in body["status"]
+        return body
+
+    def upload_private(self, file_path: Path, body: dict, progress_cb: Callable[[float], None] | None = None) -> str:
+        from googleapiclient.errors import HttpError
+        from googleapiclient.http import MediaFileUpload
+
+        if body.get("status", {}).get("privacyStatus") != "private" or "publishAt" in body.get("status", {}):
+            raise ValueError("Refusing upload: privacyStatus must be 'private' with no publishAt")
+        media = MediaFileUpload(str(file_path), mimetype="video/mp4", chunksize=8 * 1024 * 1024, resumable=True)
+        request = self.data.videos().insert(part="snippet,status", body=body, media_body=media, notifySubscribers=False)
+        response = None
+        retry = 0
+        while response is None:
+            try:
+                status, response = request.next_chunk()
+                if status and progress_cb:
+                    progress_cb(status.progress())
+            except HttpError as e:
+                if e.resp.status in RETRIABLE_STATUS and retry < 8:
+                    retry += 1
+                    wait = min(64, 2 ** retry) + random.random()
+                    log.warning("Upload chunk HTTP %s; resuming in %.1fs (attempt %d)", e.resp.status, wait, retry)
+                    time.sleep(wait)
+                    continue
+                raise
+            except RETRIABLE_EXC as e:
+                if retry < 8:
+                    retry += 1
+                    wait = min(64, 2 ** retry) + random.random()
+                    log.warning("Upload network error %s; resuming in %.1fs (attempt %d)", e, wait, retry)
+                    time.sleep(wait)
+                    continue
+                raise
+        if "id" not in response:
+            raise RuntimeError(f"Unexpected upload response: {json.dumps(response)[:300]}")
+        return response["id"]
+
+    def verify_private(self, video_id: str) -> dict:
+        resp = with_retries(lambda: self.data.videos().list(part="status", id=video_id).execute(), "videos.list(status)")
+        items = resp.get("items", [])
+        if not items:
+            return {"found": False}
+        st = items[0]["status"]
+        return {"found": True, "privacyStatus": st.get("privacyStatus"), "publishAt": st.get("publishAt"),
+                "uploadStatus": st.get("uploadStatus")}
+
+    def force_private(self, video_id: str) -> None:
+        with_retries(lambda: self.data.videos().update(
+            part="status", body={"id": video_id, "status": {"privacyStatus": "private"}}).execute(), "videos.update")

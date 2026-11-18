@@ -1,0 +1,34 @@
+# Secrets & credentials
+.env
+.env.*
+!.env.example
+credentials/
+*.json.token
+token.json
+client_secret*.json
+
+# Local state, media and logs
+data/
+logs/
+*.sqlite3
+*.sqlite3-*
+*.db
+*.mp4
+*.mkv
+*.webm
+*.wav
+*.vtt
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+.claude/

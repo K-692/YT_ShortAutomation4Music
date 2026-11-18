@@ -1,0 +1,159 @@
+"""End-to-end pipeline tests with mocked Claude / YouTube / yt-dlp."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from app.pipeline.render import validate_output
+from tests.conftest import FakeAnthropic, FakeYouTube, make_listing
+
+
+def stage_status(db, run_id):
+    return {s["name"]: s["status"] for s in db.list_stages(run_id)}
+
+
+def test_dry_run_end_to_end(db, make_runner):
+    ctx = make_runner()
+    run_id = db.create_run("manual", dry_run=True)
+    assert ctx.runner.execute(run_id) == "succeeded"
+
+    run = db.get_run(run_id)
+    st = stage_status(db, run_id)
+    assert st["source_selection"] == st["clip_selection"] == st["metadata"] == st["render"] == "succeeded"
+    assert st["upload"] == "skipped" and st["privacy"] == "skipped"
+    assert st["analytics"] == "skipped" and st["trends"] == "skipped"  # no credentials → honest skip
+    assert ctx.yt.uploads == []  # dry-run never uploads
+    assert ctx.downloads == ["vid00000000"]  # only Claude's pick was downloaded
+
+    # Claude's decision drove the trim exactly
+    assert (run["clip_start"], run["clip_end"]) == (18.0, 42.0)
+    out = Path(run["output_path"])
+    check = validate_output(out, 24.0)
+    assert check["valid"], check["checks"]
+    assert run["video_info"]["lyric_cues_rendered"] == 2
+    assert run["metadata"]["recommended_title"] == "Title B"
+    assert "#Shorts" in run["metadata"]["hashtags"] and "#music" in run["metadata"]["hashtags"]
+    assert any("did not listen" in l for l in run["evidence_limitations"])
+
+    kinds = [d["kind"] for d in db.list_decisions(run_id)]
+    assert kinds == ["source_selection", "clip_selection", "metadata"]
+    cands = db.list_candidates(run_id)
+    assert [c["rank"] for c in cands] == [1, 2, 3] and cands[0]["selected"] == 1
+
+    # Every Claude call used the configured model, medium effort and a JSON schema
+    for call in ctx.claude.calls:
+        assert call["output_config"]["effort"] == "medium"
+        assert call["output_config"]["format"]["type"] == "json_schema"
+    # Clip selection received still frames as images
+    clip_call = next(c for c in ctx.claude.calls if "expert music editor" in c["system"])
+    assert any(b.get("type") == "image" for b in clip_call["messages"][0]["content"])
+    # Large intermediates are cleaned after success
+    assert not (Path(run["output_path"]).parent.parent / "work" / f"run_{run_id}" / "source.mp4").exists()
+
+
+def test_download_failure_asks_claude_for_next(db, make_runner):
+    ctx = make_runner(fail_downloads=("vid00000000",))
+    run_id = db.create_run("manual", dry_run=True)
+    assert ctx.runner.execute(run_id) == "succeeded"
+    assert ctx.downloads == ["vid00000000", "vid00000001"]
+    kinds = [d["kind"] for d in db.list_decisions(run_id)]
+    assert "source_reselection" in kinds
+    assert db.get_run(run_id)["source_video_id"] == "vid00000001"
+    statuses = {c["video_id"]: c["download_status"] for c in db.list_candidates(run_id)}
+    assert statuses["vid00000000"].startswith("failed")
+
+
+def test_invalid_clip_is_repaired_by_claude(db, make_runner):
+    ctx = make_runner(claude=FakeAnthropic(bad_first_clip=True))
+    run_id = db.create_run("manual", dry_run=True)
+    assert ctx.runner.execute(run_id) == "succeeded"
+    clip_calls = [c for c in ctx.claude.calls if "expert music editor" in c["system"]]
+    assert len(clip_calls) == 2
+    assert "failed validation" in clip_calls[1]["messages"][-1]["content"]
+    run = db.get_run(run_id)
+    assert 15 <= run["clip_end"] - run["clip_start"] <= 40
+
+
+def test_private_upload_and_no_track_reuse(db, make_runner):
+    yt = FakeYouTube()
+    ctx = make_runner(youtube=yt)
+    run_id = db.create_run("scheduled", dry_run=False, slot_key="2026-01-01@11:00")
+    assert ctx.runner.execute(run_id) == "succeeded"
+    assert len(yt.uploads) == 1
+    body = yt.uploads[0]["body"]
+    assert body["status"]["privacyStatus"] == "private" and "publishAt" not in body["status"]
+    assert "iksrcvid00000000" in body["snippet"]["tags"]
+    up = db.upload_for_run(run_id)
+    assert up["status"] == "success" and up["privacy_status"] == "private" and up["youtube_video_id"]
+    assert stage_status(db, run_id)["privacy"] == "succeeded"
+
+    # Next run must not reuse the uploaded source
+    run2 = db.create_run("scheduled", dry_run=False, slot_key="2026-01-01@19:00")
+    assert ctx.runner.execute(run2) == "succeeded"
+    assert db.get_run(run2)["source_video_id"] != "vid00000000"
+    assert len(yt.uploads) == 2
+
+
+def test_daily_upload_limit_is_enforced(db, make_runner, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "max_daily_uploads", 1)
+    ctx = make_runner()
+    r1 = db.create_run("manual", dry_run=False)
+    assert ctx.runner.execute(r1) == "succeeded"
+    r2 = db.create_run("manual", dry_run=False)
+    assert ctx.runner.execute(r2) == "skipped"
+    assert "Daily upload limit" in db.get_run(r2)["skip_reason"]
+    assert len(ctx.yt.uploads) == 1
+
+
+def test_privacy_verification_forces_private(db, make_runner):
+    yt = FakeYouTube(privacy_after_upload="public")
+    ctx = make_runner(youtube=yt)
+    run_id = db.create_run("manual", dry_run=False)
+    assert ctx.runner.execute(run_id) == "succeeded"
+    assert yt.forced  # corrected to private
+    assert ctx.notifications  # user is told
+
+
+def test_no_eligible_tracks_skips_slot(db, make_runner):
+    ctx = make_runner(listing=make_listing(2, durations=[10, 5000]))
+    run_id = db.create_run("scheduled", dry_run=True, slot_key="2026-01-02@11:00")
+    assert ctx.runner.execute(run_id) == "skipped"
+    run = db.get_run(run_id)
+    assert "No eligible" in run["skip_reason"]
+    assert ctx.downloads == [] and ctx.claude.calls == []
+    assert ctx.notifications  # needs intervention
+
+
+def test_failure_is_recorded_and_retry_resumes_from_upload(db, make_runner):
+    class FlakyYouTube(FakeYouTube):
+        fail = True
+
+        def upload_private(self, path, body, progress_cb=None):
+            if self.fail:
+                self.fail = False
+                raise RuntimeError("connection reset")
+            return super().upload_private(path, body, progress_cb)
+
+    yt = FlakyYouTube()
+    ctx = make_runner(youtube=yt)
+    r1 = db.create_run("manual", dry_run=False)
+    assert ctx.runner.execute(r1) == "failed"
+    assert "connection reset" in db.get_run(r1)["error"]
+    assert ctx.notifications
+    n_claude = len(ctx.claude.calls)
+
+    r2 = db.create_run("retry", dry_run=False, retry_of=r1)
+    assert ctx.runner.execute(r2) == "succeeded"
+    assert len(ctx.claude.calls) == n_claude  # reused decisions; no new Claude calls
+    assert ctx.downloads == ["vid00000000"]   # no re-download
+    assert db.upload_for_run(r2)["status"] == "success"
+
+
+def test_excluded_video_ids_are_never_candidates(db, make_runner, monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings, "exclude_video_ids", {"vid00000000"})
+    ctx = make_runner()
+    run_id = db.create_run("manual", dry_run=True)
+    assert ctx.runner.execute(run_id) == "succeeded"
+    assert "vid00000000" not in {c["video_id"] for c in db.list_candidates(run_id)}
+    assert ctx.downloads == ["vid00000001"]
