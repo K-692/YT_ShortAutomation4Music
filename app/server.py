@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -14,12 +15,15 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from typing import Any
+
 from .config import BASE_DIR, settings
 from .db import Database
 from .events import EventBus, bus as default_bus
 from .logging_setup import setup_logging
 from .pipeline.runner import STAGES, Deps, PipelineRunner, _public_run, _today_start_utc
 from .scheduler import Manager
+from .settings_store import SettingsError, SettingsStore
 from .system import reveal_in_finder, tool_status
 
 log = logging.getLogger("server")
@@ -30,16 +34,28 @@ class Toggle(BaseModel):
     enabled: bool
 
 
+class ConfigUpdate(BaseModel):
+    values: dict[str, Any]
+
+
+class ClientSecret(BaseModel):
+    content: str
+
+
 def create_app(db: Database | None = None, bus: EventBus | None = None, deps: Deps | None = None,
                start_scheduler: bool = True, configure_logging: bool = True) -> FastAPI:
     settings.ensure_dirs()
     db = db or Database(settings.db_path)
     bus = bus or default_bus
     db.init()
+    store = SettingsStore(db)
+    store.load()  # saved Setup values override .env for this and every future session
     if configure_logging:
         setup_logging(db, bus)
     runner = PipelineRunner(db, bus, deps)
+    runner.store = store
     manager = Manager(db, bus, runner)
+    yt_auth: dict[str, Any] = {"state": "idle", "message": ""}
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -49,14 +65,16 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
             log.warning("Marked %d interrupted run(s) from a previous session as failed", n)
         if start_scheduler:
             manager.start()
-        log.info("Dashboard ready at http://%s:%d (dry_run=%s, scheduler %s)", settings.host, settings.port,
-                 manager.dry_run, "paused" if manager.paused else "active")
+        log.info("Dashboard ready at http://%s:%d (dry_run=%s, scheduler %s, secrets in %s)", settings.host,
+                 settings.port, manager.dry_run, "paused" if manager.paused else "active", store.secrets.backend)
+        if not settings.is_configured:
+            log.warning("Setup required: open the dashboard → Setup to add your channel and Anthropic API key")
         yield
         log.info("Shutting down gracefully…")
         await manager.shutdown()
 
-    app = FastAPI(title="IamKrish Shorts Automation", lifespan=lifespan, docs_url="/api/docs", redoc_url=None)
-    app.state.db, app.state.manager, app.state.bus = db, manager, bus
+    app = FastAPI(title="Music Shorts Automation", lifespan=lifespan, docs_url="/api/docs", redoc_url=None)
+    app.state.db, app.state.manager, app.state.bus, app.state.store = db, manager, bus, store
 
     @app.middleware("http")
     async def localhost_only(request: Request, call_next):
@@ -69,12 +87,12 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
     def app_status() -> str:
         if manager.busy or db.active_run():
             return "Running"
+        if not settings.is_configured:
+            return "Setup required"
         if manager.paused:
             return "Paused"
         last = next((r for r in db.list_runs(10) if r["status"] in ("succeeded", "failed")), None)
         if last and last["status"] == "failed":
-            return "Error"
-        if not settings.anthropic_api_key:
             return "Error"
         return "Idle"
 
@@ -84,13 +102,15 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
         active = db.active_run()
         latest_track = next((r for r in db.list_runs(50) if r.get("track_title")), None)
         warnings = []
+        if not settings.channel_url:
+            warnings.append("Setup: add your YouTube channel URL (Setup → YouTube channel).")
         if not settings.anthropic_api_key:
-            warnings.append("ANTHROPIC_API_KEY missing — Claude decisions cannot run.")
-        if not settings.google_token_file.exists():
-            warnings.append("YouTube OAuth not authorized — analytics unavailable and real uploads impossible "
-                            "(run scripts/authorize_youtube.py).")
-        if not settings.youtube_api_key and not settings.google_token_file.exists():
-            warnings.append("No YouTube API key/OAuth — trend data unavailable.")
+            warnings.append("Setup: add your Anthropic API key — Claude makes every decision (Setup → Claude).")
+        if settings.is_configured and not settings.google_token_file.exists():
+            warnings.append("YouTube not connected — analytics unavailable and uploads impossible "
+                            "(Setup → YouTube API access → Connect YouTube).")
+        if settings.instagram_enabled and not settings.instagram_access_token:
+            warnings.append("Instagram is enabled but no access token is saved.")
         tools = tool_status()
         for t, v in tools.items():
             if not v["available"]:
@@ -107,6 +127,9 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
             "active_run": _public_run(active),
             "stages": [{"name": n, "label": l} for n, l in STAGES],
             "config": settings.public_summary(),
+            "youtube_auth": dict(yt_auth, connected=settings.google_token_file.exists(),
+                                 client_secret_present=settings.google_client_secrets.exists()),
+            "secret_backend": store.secrets.backend,
             "tools": tools,
             "warnings": warnings,
         }
@@ -122,10 +145,22 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
         if not run:
             raise HTTPException(404, "Run not found")
         return {"run": run, "stages": db.list_stages(run_id), "candidates": db.list_candidates(run_id),
-                "decisions": db.list_decisions(run_id), "upload": db.upload_for_run(run_id)}
+                "decisions": db.list_decisions(run_id), "upload": db.upload_for_run(run_id),
+                "instagram": db.upload_for_run(run_id, "instagram")}
+
+    @app.post("/api/runs/{run_id}/instagram")
+    async def instagram_publish(run_id: int):
+        if not settings.instagram_ready:
+            raise HTTPException(400, "Instagram is not enabled or has no access token (Setup → Instagram Reels)")
+        ok, msg = await manager.approve_instagram(run_id)
+        if not ok:
+            raise HTTPException(409, msg)
+        return {"message": msg}
 
     @app.post("/api/runs")
     async def run_now():
+        if not settings.is_configured:
+            raise HTTPException(400, "Complete Setup first: add your YouTube channel URL and Anthropic API key")
         rid, msg = await manager.start_run("manual")
         if rid is None:
             raise HTTPException(409, msg)
@@ -149,11 +184,118 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
         manager.set_paused(False)
         return {"paused": False}
 
+    # ---------------------------------------------------------------- setup
+    @app.get("/api/config")
+    def get_config():
+        return {**store.schema(), "values": store.values(),
+                "resolved": {"channel_id": settings.channel_id, "channel_title": settings.channel_title,
+                             "instagram_username": settings.instagram_username,
+                             "artist": settings.effective_artist, "handle": settings.effective_handle}}
+
+    @app.put("/api/config")
+    def put_config(body: ConfigUpdate):
+        try:
+            changed = store.update(body.values)
+        except SettingsError as e:
+            raise HTTPException(400, str(e))
+        manager.publish_status()
+        return {"changed": changed, "values": store.values()}
+
+    @app.post("/api/config/test/{target}")
+    async def test_connection(target: str):
+        def run_test() -> dict:
+            if target == "channel":
+                from .pipeline.sources import list_channel_videos
+                if not settings.channel_url:
+                    raise ValueError("Enter a channel URL first")
+                info = list_channel_videos(settings.channel_url, scan_limit=3)
+                if not info.get("channel_id"):
+                    raise ValueError("Could not resolve that channel")
+                store.set_internal("channel_id", info["channel_id"])
+                store.set_internal("channel_title", info.get("channel") or "")
+                return {"message": f"Found “{info.get('channel')}” ({info['channel_id']})"}
+            if target == "anthropic":
+                import anthropic
+                if not settings.anthropic_api_key:
+                    raise ValueError("Save an Anthropic API key first")
+                client = anthropic.Anthropic(api_key=settings.anthropic_api_key, base_url=settings.anthropic_base_url,
+                                             max_retries=1, timeout=30)
+                m = client.models.retrieve(settings.claude_model)
+                return {"message": f"Key works · model {getattr(m, 'display_name', None) or m.id}"}
+            if target == "youtube":
+                from .pipeline.youtube_api import YouTubeService
+                ch = YouTubeService().my_channel()
+                warn = ""
+                if settings.channel_id and ch["id"] != settings.channel_id:
+                    warn = f" — WARNING: this is not your configured channel ({settings.channel_title}); uploads will be refused"
+                return {"message": f"Connected as “{ch['title']}” ({ch.get('custom_url') or ch['id']}){warn}"}
+            if target == "instagram":
+                from .pipeline.instagram import client_from_settings
+                acct = client_from_settings().account()
+                store.set_internal("instagram_username", acct.get("username") or "")
+                if not settings.instagram_user_id and acct.get("user_id"):
+                    store.set_internal("instagram_user_id", acct["user_id"])
+                return {"message": f"Instagram account @{acct.get('username')} ({acct.get('user_id')})"}
+            raise ValueError("Unknown test")
+
+        try:
+            res = await asyncio.to_thread(run_test)
+        except Exception as e:
+            raise HTTPException(400, f"{type(e).__name__}: {str(e)[:300]}")
+        manager.publish_status()
+        return res
+
+    @app.post("/api/youtube/client-secret")
+    def upload_client_secret(body: ClientSecret):
+        from .pipeline.youtube_api import save_client_secrets
+        try:
+            info = save_client_secrets(body.content)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        log.info("Google OAuth client saved (project %s)", info.get("project_id"))
+        manager.publish_status()
+        return info
+
+    @app.post("/api/youtube/connect")
+    def youtube_connect():
+        if not settings.google_client_secrets.exists():
+            raise HTTPException(400, "Upload your Google OAuth client JSON first")
+        if yt_auth["state"] == "waiting":
+            return {"message": "Already waiting for Google authorization in your browser"}
+
+        def worker():
+            from .pipeline.youtube_api import YouTubeService, load_credentials
+            try:
+                creds = load_credentials(interactive=True, timeout_seconds=300)
+                ch = YouTubeService(creds=creds).my_channel()
+                yt_auth.update(state="connected", message=f"Connected as “{ch['title']}”")
+                log.info("YouTube connected: %s (%s)", ch["title"], ch["id"])
+            except Exception as e:
+                yt_auth.update(state="error", message=str(e)[:300])
+                log.error("YouTube connection failed: %s", e)
+            finally:
+                manager.publish_status()
+
+        yt_auth.update(state="waiting", message="Complete the Google sign-in in the browser window that just opened")
+        threading.Thread(target=worker, daemon=True, name="youtube-oauth").start()
+        manager.publish_status()
+        return {"message": yt_auth["message"]}
+
+    @app.post("/api/youtube/disconnect")
+    def youtube_disconnect():
+        from .pipeline.youtube_api import disconnect
+        disconnect()
+        yt_auth.update(state="idle", message="")
+        if not manager.dry_run:
+            manager.set_dry_run(True)
+        log.info("YouTube disconnected (token removed)")
+        manager.publish_status()
+        return {"ok": True}
+
     @app.post("/api/settings/dry-run")
     def dry_run(t: Toggle):
         if not t.enabled and not settings.google_token_file.exists():
-            raise HTTPException(400, "Cannot disable dry-run: YouTube OAuth is not authorized yet "
-                                     "(run .venv/bin/python scripts/authorize_youtube.py)")
+            raise HTTPException(400, "Cannot disable dry-run: connect YouTube first (Setup → YouTube API access)")
         manager.set_dry_run(t.enabled)
         return {"dry_run": manager.dry_run}
 

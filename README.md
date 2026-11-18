@@ -1,10 +1,20 @@
-# IamKrish Shorts Automation
+# Music Shorts Automation
 
-A fully local macOS app that turns videos from
-[@IamKrishMusic](https://www.youtube.com/@IamKrishMusic) into **two private YouTube Shorts a day**
-(11:00 and 19:00 Asia/Kolkata). **Claude Sonnet makes the decisions:** which source video to download,
-which 15–40 s section to cut, and what metadata to write. A local dashboard at
-**http://127.0.0.1:8000** shows each stage and decision as it happens.
+A local macOS app for **any musician with a YouTube channel**. It turns your music videos into short vertical clips
+and posts them:
+
+* **YouTube Shorts**: uploaded as **private**, on a daily schedule.
+* **Instagram Reels** (optional): published automatically, or after you approve each one.
+
+**Claude Sonnet makes the decisions:**
+* which of your videos to use
+* which 15–40 s section to cut
+* the titles, description, hashtags and Instagram caption
+
+A local dashboard shows every stage and every Claude decision as it happens.
+
+You don't have to hardcode or edit anything. You enter your channel, keys and preferences once in the dashboard's
+**Setup** page. They're saved permanently and reused every time the app starts.
 
 ```
 yt-dlp metadata ─┐
@@ -12,166 +22,159 @@ YouTube Analytics┼─► Claude ranks & picks source ─► yt-dlp downloads O
 YouTube trends ──┘          ▲  (if the download fails, Claude picks the next one)
                             │
 librosa + ffprobe evidence ─┴─► Claude picks start/end ─► FFmpeg 1080×1920 render ─► ffprobe validation
-                                                         ─► Claude metadata ─► private upload ─► privacy check
+   ─► Claude metadata ─► private YouTube upload ─► privacy check ─► Instagram Reel (optional)
 ```
 
 ## Quick start
-
 ```bash
-cp .env.example .env        # run.sh does this on first launch
-# edit .env → set ANTHROPIC_API_KEY
+git clone https://github.com/K-692/YT_ShortAutomation4Music.git
+cd YT_ShortAutomation4Music
 ./run.sh
 ```
+Open **http://127.0.0.1:8000**. The first time, the app takes you to **Setup**:
 
-`run.sh` activates `.venv`, checks FFmpeg, and starts the backend and scheduler as one process.
-It runs until you press **Ctrl+C**. Then open http://127.0.0.1:8000.
+1. **YouTube channel**: paste your channel URL (`https://www.youtube.com/@yourhandle`) and click **Verify channel**.
+2. **Claude**: paste your Anthropic API key (from console.anthropic.com) and click **Test API key**.
+3. Click **Save settings**, then **Run now**. The first runs are dry-runs: everything happens except uploading.
+4. Optional: connect YouTube (needed for analytics and uploads) and Instagram, as described below.
+5. When you're happy with the dry-runs, turn **Dry-run** off under **Controls**.
+
+`run.sh` creates `.venv` if needed, checks FFmpeg, and starts the backend and scheduler as one process. It runs
+until you press **Ctrl+C**. To keep it running, leave the terminal open (and the Mac awake at slot times).
 
 ### Requirements
-* macOS with Python 3.11+ (`python3 --version`)
+* macOS with Python 3.11+
 * FFmpeg + ffprobe. If they're missing: `brew install ffmpeg`
 * An Anthropic API key
-* Optional, but needed for analytics and uploads: a Google Cloud OAuth client
+* Optional: a Google Cloud OAuth client (YouTube) and an Instagram professional account
 
-### Manual environment setup
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements-dev.txt   # runtime deps + pytest
-```
-Every Python command uses `.venv` (`.venv/bin/python …`).
+## Where your settings are stored
+| What | Where | Survives restart |
+|---|---|---|
+| Channel, branding, schedule, limits, Instagram options | SQLite `data/automation.sqlite3` | ✓ |
+| Anthropic key, YouTube API key, Instagram token | **macOS Keychain** (service `music-shorts-automation`); falls back to `data/secrets.json` (chmod 600) if the Keychain isn't available | ✓ |
+| Google OAuth client + refresh token | `credentials/client_secret.json`, `credentials/token.json` (chmod 600) | ✓ |
 
-## Google / YouTube setup (analytics, trends, private uploads)
+The dashboard never displays saved secrets. It only shows whether a secret is set and its last 4 characters.
+Settings saved in Setup override `.env`. `.env` is optional and only needed for `PORT`/`DATA_DIR` or headless
+defaults (see `.env.example`). Nothing here is committed to git.
+
+## Connecting YouTube (analytics, trends, private uploads)
 1. In Google Cloud Console, create a project and enable **YouTube Data API v3** and **YouTube Analytics API**.
-2. Configure the OAuth consent screen (External, Testing) and add your Google account as a test user.
-3. Create an OAuth client ID of type **Desktop app**. Download the JSON to `credentials/client_secret.json`.
-4. Authorize once (a browser window opens):
-   ```bash
-   .venv/bin/python scripts/authorize_youtube.py
-   ```
-   The refresh token is stored in `credentials/token.json` (chmod 600, git-ignored) and refreshed automatically.
-   The script checks that the authorized channel matches `YOUTUBE_CHANNEL_ID`. If it doesn't match, uploads are refused.
-5. Optional: set `YOUTUBE_API_KEY` for public reads (trends, video stats). Without it, the OAuth token is used.
+2. Set up the **OAuth consent screen** (External). Add your Google account as a test user.
+3. Create an **OAuth client ID** of type **Desktop app** and download its JSON.
+4. In the dashboard, go to **Setup → YouTube API access**:
+   1. Click **Upload OAuth client JSON** and choose the file you downloaded.
+   2. Click **Connect YouTube** and approve access in the browser window that opens.
 
-Scopes: `youtube.upload`, `youtube.readonly`, `yt-analytics.readonly`.
+The refresh token is stored and refreshed automatically. If the connected account isn't the channel you set up,
+uploads are refused. There's also a command-line option: `.venv/bin/python scripts/authorize_youtube.py`.
+Optionally, add a **YouTube Data API key** for public data such as trends.
 
-## Dry-run → private uploads
-* The app starts with `DRY_RUN=true`. A dry run does real discovery, real Claude decisions, the real download,
-  analysis, rendering and metadata generation. It **never uploads**.
-* Check a few dry runs in the dashboard, especially **Video Preview** and **Claude Decisions**.
-* To switch to real private uploads, turn the dry-run toggle off under **Controls** (this needs the OAuth token), or set
-  `DRY_RUN=false` in `.env`. The dashboard toggle is stored in SQLite and overrides `.env`.
-* Every upload sets `privacyStatus=private` explicitly and never sets `publishAt`. Both the upload body builder and the
-  uploader refuse anything else. After each upload, the **Privacy verification** stage reads the status back. If the
-  video isn't private, the app forces it to private and notifies you. The app has no way to publish publicly.
+## Connecting Instagram (Reels)
+> ⚠️ **Instagram has no private or draft upload.** A published Reel is visible on your account straight away.
+> Instagram is **off by default** and is never used during dry-runs. Choose **approval** mode to review each Reel
+> and click *Publish to Instagram* yourself, or **automatic** to publish right after each YouTube upload.
+
+You need an Instagram **professional account** (Business or Creator) and a Meta app:
+
+1. At developers.facebook.com, create an app and add the **Instagram** product
+   (*API setup with Instagram login*).
+2. Add your Instagram account as a tester and generate a **long-lived access token** with these permissions:
+   * `instagram_business_basic`
+   * `instagram_business_content_publish`
+3. In the dashboard, go to **Setup → Instagram Reels**:
+   1. Paste the token and click **Test Instagram**. Your user ID and username are detected automatically.
+   2. Pick a mode and turn on **Publish Reels to Instagram**.
+   3. Save.
+
+Tokens from Instagram Login (`graph.instagram.com`) are **refreshed automatically** every 7 days, so they don't
+reach the 60-day expiry. If your token comes from Facebook Login (an Instagram account linked to a Facebook Page),
+set the API host to `graph.facebook.com` and enter your Instagram user ID.
+
+How the upload works: the app creates a `REELS` container with `upload_type=resumable` and uploads the MP4 straight
+from your Mac to `rupload.facebook.com`, so no public hosting is needed. It then waits until Instagram finishes
+processing, publishes, and records the permalink. Before publishing it checks your publishing quota. Claude writes
+the Instagram caption alongside the YouTube metadata.
 
 ## Dashboard
 | Section | What it shows |
 |---|---|
-| Overview | Status (Running/Paused/Idle/Error), next slot, uploads today/total, failed runs, latest track, live progress |
-| Live Activity | Timeline of all 11 stages with timestamps, durations, status, details and errors (live over SSE) |
-| Claude Decisions | **Evidence limitations**, all candidates with Claude's rank/score/reasoning, selected source + thumbnail, download status, clip start/end over a loudness map with the alternatives considered, the frames Claude saw, metadata, analytics/trend evidence, and the raw JSON of every decision |
-| Video Preview | Playable Short, track info, timestamps, resolution, duration, codecs, ffprobe checks, metadata, upload status |
-| Upload History | Searchable list: track, source video, YouTube ID, date, privacy, result (optionally includes dry runs) |
-| Logs | Persistent logs filterable by date, execution, level and text; streamed live |
-| Controls | Pause/resume scheduler, run now, retry a failed run, dry-run toggle, output files (open in Finder), config summary |
-
-Every event, stage, decision and log line is stored in SQLite (`data/automation.sqlite3`), so the full history is
-still there after a restart.
+| Overview | Status (Running / Paused / Idle / Error / Setup required), next slot, uploads, Instagram Reels, failed runs, latest track, live progress |
+| Live Activity | Timeline of all 12 stages with timestamps, durations, status, details and errors (live over SSE) |
+| Claude Decisions | **Evidence limitations**; every candidate with Claude's rank, score and reasoning; the selected source; the clip over a loudness map, with the alternatives considered and the frames Claude saw; metadata; analytics and trend evidence; raw JSON |
+| Video Preview | Playable Short, timestamps, resolution, codecs, ffprobe checks, metadata, and an **Instagram card** (caption, status, *Publish to Instagram*) |
+| Upload History | Searchable list of YouTube and Instagram uploads (and, optionally, dry-runs) |
+| Logs | Persistent logs, filterable by date, run, level and text; streamed live |
+| Controls | Pause/resume, run now, retry failed run, dry-run toggle, output files, config summary |
+| Setup | Every setting, with connection tests, saved permanently |
 
 ## How decisions are made
-**Source selection (Claude).** Python lists the channel's uploads with yt-dlp **metadata only** (`extract_flat`). It
-filters for eligibility only: not already uploaded, length `MIN/MAX_SOURCE_SECONDS`, not live. It adds Data API or
-yt-dlp metadata and collects Analytics (`channel==MINE`, last 365 days, per-video views, watch time, average view
-duration and percentage, likes, shares, subscribers gained) and music trends (`chart=mostPopular`, category 10, for
-`TREND_REGION_CODES`). Claude gets all of this as JSON, ranks every candidate (0–100), and picks rank 1. The reply is
-schema-checked: the IDs must exist and the selected video must be rank 1. **Only then** is that one video downloaded.
-If the download fails, Claude is told about the failure and picks the next candidate (up to `MAX_DOWNLOAD_ATTEMPTS`).
+**Source selection (Claude).** Python lists your channel's uploads with yt-dlp **metadata only**. It filters them
+for eligibility only:
+* not already uploaded to YouTube
+* source length within `min/max source length`
+* not live
+* not in your exclude list
 
-**Clip selection (Claude).** The Anthropic Messages API can't take raw audio or video. Claude does **not** listen to
-the track or watch the full video, and the dashboard says so. Python collects evidence:
-* 5-second bins with RMS loudness, onset strength and density, beat count, spectral centroid, transition novelty and
-  a chroma/MFCC repetition score (how chorus-like a section is)
-* tempo and beat times, detected transitions, and a few heuristic window *hints*
-* real uploaded or auto captions (lyrics are never invented)
-* description and chapters
-* `CLAUDE_MAX_FRAMES` timestamped still frames, sent as images
+It then collects analytics (`channel==MINE`, the last 365 days) and music trends (`chart=mostPopular`, music
+category, in your regions). Claude ranks every candidate from 0 to 100 and picks one. **Only that video is
+downloaded.** If the download fails, Claude chooses the next one.
 
-Claude returns `start_seconds`/`end_seconds`, the section label, its reasoning, why the section beats the alternatives,
-the alternatives it considered, a confidence value and the limitations it's aware of. Python validates 15–40 s within
-the track. If the answer is invalid, Claude is asked to fix it. FFmpeg then trims at exactly those timestamps.
+**Clip selection (Claude).** Claude can't hear audio or watch the full video, and the dashboard says so.
+Instead it gets:
+* 5 s bins of loudness, onsets, beats, brightness, transitions and repetition (how chorus-like a section is)
+* tempo and beat times
+* real captions only
+* the description and chapters
+* timestamped still frames
 
-**Metadata (Claude).** 3–5 title options, one recommended title, a description, hashtags (`#Shorts` is added if
-missing) and a strategy explanation. All of it is schema- and rule-validated.
+It returns start/end times with its reasoning and the alternatives it considered. Python checks that the clip is
+15–40 s long and inside the track, and FFmpeg trims at exactly those timestamps.
 
-All Claude calls use `CLAUDE_MODEL` (default `claude-sonnet-5-5`) with
-`output_config={"effort": "medium", "format": {"type": "json_schema", ...}}`.
+**Metadata (Claude).** 3–5 title options and a recommended title, a description, hashtags (`#Shorts` is added if
+missing), an Instagram caption, and a strategy note. Everything is checked against a schema and the rules above.
+
+Every Claude call uses the model you set (default `claude-sonnet-5-5`) with
+`output_config={"effort": <effort>, "format": {"type": "json_schema", ...}}`.
 
 ## Rendering
-1080×1920, 30 fps, H.264 High/yuv420p + AAC 48 kHz, `+faststart`. The source video is fitted without cropping over a
-blurred, darkened fill of itself, so there are no black bars and nothing aggressive is cut off. Each Short has:
-* track title and artist
-* timed lyrics/captions (ASS via libass) when they exist
-* an animated waveform (`VISUALIZER_STYLE=waves`) or frequency bars (`bars`)
-* your handle and a progress bar
-* fade in/out
-
-Colors, fonts and handle are set in `.env`. ffprobe then checks resolution, codecs, container, 15–40 s duration,
-that the duration matches Claude's decision, and A/V sync.
+* **Format:** 1080×1920, 30 fps, H.264/AAC, MP4, `+faststart`. This meets both YouTube Shorts and Instagram Reels
+  requirements.
+* **Layout:** your video sits uncropped over a blurred fill of itself, so there are no black bars.
+* **On screen:** title and artist, timed lyrics when captions exist, a waveform or frequency-bar visualizer, your
+  handle, and a progress bar.
+* **Branding:** colors, fonts, visualizer and encoder preset are set in Setup.
 
 ## Scheduling & reliability
-* Slots `SCHEDULE_SLOTS=11:00,19:00` in `TIMEZONE=Asia/Kolkata`. A slot runs only if the app is awake within
-  `SLOT_GRACE_MINUTES`. Slots missed during sleep or shutdown are recorded as *skipped*, with no catch-up uploads.
-* A unique `slot_key` per slot in SQLite prevents duplicates. Only one run happens at a time. A file lock
-  (`data/app.lock`) blocks a second app instance. Runs cut short by a crash are marked failed at the next start.
-* Each upload is tagged `iksrc<sourceId>`. Before uploading, the channel's recent uploads are checked for that tag, so
-  a retry after an interrupted upload records the existing video instead of uploading it again. A source that's been
-  uploaded once is never used again. `MAX_DAILY_UPLOADS` caps live uploads per day.
-* Uploads are resumable (8 MB chunks) with exponential backoff on 5xx and network errors. Google calls retry on
-  429/5xx/rate-limit errors. The Anthropic SDK retries 5 times. yt-dlp retries fragments.
-* **Retry** on a run that failed during upload reuses its validated render and Claude decisions, with no new
-  download or Claude calls. Other failed runs are retried from the start.
-* Logs rotate (`logs/app.log`, 5 MB × 7). Secrets (API keys, OAuth tokens, client secrets) are scrubbed from every log line.
-* macOS notifications appear **only** when something fails or needs your attention: a failure, no eligible tracks,
-  OAuth problems, or a privacy fix.
-* Ctrl+C shuts down cleanly. An in-progress FFmpeg render is stopped and the run is marked cancelled.
-* The server binds to `127.0.0.1` only, and middleware rejects requests that aren't from localhost.
+* **Slots:** set in your time zone (default 11:00 and 19:00). Slots missed while the Mac was asleep or off are
+  recorded as *skipped*, with no catch-up. Nothing runs until Setup is complete.
+* **No duplicate or overlapping runs:** a unique slot key, one run at a time, and a process lock.
+* **YouTube uploads:**
+  * always `privacyStatus=private`, never `publishAt`, and verified after upload
+  * resumable, with backoff, and tagged per source so the same source is never uploaded twice
+  * capped at the daily upload limit
+* **Instagram:**
+  * a source is never published twice
+  * if publishing fails, **Retry** skips the YouTube upload that already succeeded and reuses Instagram's
+    already-processed container
+* **Logs:** rotating, with secrets (Anthropic, Google and Instagram tokens) scrubbed from every line.
+* **Notifications:** macOS notifications appear only for failures or when you need to act.
+* **Network:** the server binds to `127.0.0.1` only, and requests from other hosts are rejected.
 
 ## Tests
 ```bash
 .venv/bin/python -m pytest -q
 ```
-All external services (Anthropic, YouTube, yt-dlp) are mocked, so tests never upload or call any API. FFmpeg and
-librosa run for real on a synthetic clip. The tests cover:
-* the end-to-end dry run
-* Claude re-selection after a failed download
-* clip-repair loop
-* private-only upload body, no track reuse, daily cap, forced-private fix
-* no-eligible-track skip
-* retry resumes at upload
-* scheduler due/missed/paused/overlap logic
-* migrations
-* secret redaction
-* API endpoints
-
-## Layout
-```
-app/config.py            settings from .env
-app/db.py                SQLite schema/migrations + helpers
-app/scheduler.py         slots, run manager, overlap/duplicate prevention
-app/server.py            FastAPI API, SSE stream, static dashboard, media
-app/pipeline/runner.py   stage orchestration + persistence
-app/pipeline/decisions.py  Claude prompts + business-rule validation
-app/pipeline/claude_client.py  structured-output JSON calls + repair loop
-app/pipeline/sources.py  yt-dlp discovery (metadata only) and download
-app/pipeline/analysis.py librosa/ffmpeg evidence extraction, captions, frames
-app/pipeline/render.py   FFmpeg filtergraph + ffprobe validation
-app/pipeline/youtube_api.py OAuth, analytics, trends, private upload, verification
-app/static/              dashboard (HTML/CSS/JS)
-scripts/authorize_youtube.py one-time OAuth
-data/ logs/ credentials/ git-ignored local state
-```
+Anthropic, YouTube, Instagram and yt-dlp are all mocked, and secrets use a temporary file store, never your
+Keychain. FFmpeg and librosa run for real on a synthetic clip. The tests cover:
+* the full pipeline, download-failure re-selection and clip repair
+* private-only uploads, track reuse and daily limits
+* Setup persistence across restarts, validation and secret masking
+* Instagram: automatic, approval, failure + retry, and the Graph API request flow
+* the scheduler and the API
 
 ## Rights
-Only videos from the configured channel are processed. The downloader checks each video's `channel_id` before
-downloading. Several uploads on the channel are remixes of other artists' songs. Make sure you have the rights to
-re-cut each one, or list its video ID in `EXCLUDE_VIDEO_IDS` to keep it out.
+Only your own channel's uploads are processed. The downloader checks each video's channel ID before downloading.
+If a video is a remix or cover you don't have the rights to re-cut, add its ID to **Setup → Source selection →
+Never use these video IDs**.

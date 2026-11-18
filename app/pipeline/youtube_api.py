@@ -39,7 +39,7 @@ def source_tag(source_video_id: str) -> str:
     return f"{SOURCE_TAG_PREFIX}{source_video_id}".lower().replace("-", "_")
 
 
-def load_credentials(interactive: bool = False):
+def load_credentials(interactive: bool = False, timeout_seconds: int | None = None):
     from google.auth.exceptions import RefreshError
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
@@ -66,8 +66,11 @@ def load_credentials(interactive: bool = False):
     from google_auth_oauthlib.flow import InstalledAppFlow
 
     flow = InstalledAppFlow.from_client_secrets_file(str(settings.google_client_secrets), SCOPES)
-    creds = flow.run_local_server(host="localhost", port=0, open_browser=True,
-                                  authorization_prompt_message="Opening browser for Google authorization...")
+    creds = flow.run_local_server(host="localhost", port=0, open_browser=True, timeout_seconds=timeout_seconds,
+                                  authorization_prompt_message="Opening browser for Google authorization...",
+                                  success_message="Authorization complete. You can close this tab and return to the dashboard.")
+    if creds is None:
+        raise YouTubeAuthError("Google authorization timed out or was cancelled")
     _save_token(creds)
     return creds
 
@@ -328,3 +331,26 @@ class YouTubeService:
     def force_private(self, video_id: str) -> None:
         with_retries(lambda: self.data.videos().update(
             part="status", body={"id": video_id, "status": {"privacyStatus": "private"}}).execute(), "videos.update")
+
+
+def save_client_secrets(raw: str) -> dict:
+    """Validate and store an OAuth client JSON downloaded from Google Cloud Console."""
+    try:
+        data = json.loads(raw)
+    except ValueError as e:
+        raise ValueError("Not a valid JSON file") from e
+    section = data.get("installed") or data.get("web")
+    if not section or not section.get("client_id") or not section.get("client_secret"):
+        raise ValueError("This is not a Google OAuth client file (expected an 'installed' Desktop-app client)")
+    if "installed" not in data:
+        raise ValueError("Use an OAuth client of type 'Desktop app' (the file must contain an 'installed' section)")
+    path: Path = settings.google_client_secrets
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data))
+    path.chmod(0o600)
+    return {"client_id_suffix": section["client_id"][-24:], "project_id": section.get("project_id")}
+
+
+def disconnect() -> None:
+    """Forget the stored OAuth token (the user can reconnect from the dashboard)."""
+    settings.google_token_file.unlink(missing_ok=True)

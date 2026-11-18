@@ -15,7 +15,8 @@ const fmtDur = (ms) => (ms == null ? "" : ms < 1000 ? `${ms} ms` : ms < 60000 ? 
 const fmtSec = (s) => { if (s == null) return "—"; const m = Math.floor(s / 60); return `${m}:${(s - m * 60).toFixed(1).padStart(4, "0")}`; };
 const num = (n) => (n == null ? "—" : Number(n).toLocaleString("en-IN"));
 const ytLink = (id, label) => (id ? `<a href="https://www.youtube.com/watch?v=${encodeURIComponent(id)}" target="_blank" rel="noopener">${esc(label || id)}</a>` : "—");
-const statusBadge = (s) => `<span class="badge st-${esc(s)}">${esc(s)}</span>`;
+const stClass = (s) => (s === "Setup required" ? "Paused" : String(s).replace(/[^\w-]/g, ""));
+const statusBadge = (s) => `<span class="badge st-${stClass(s)}">${esc(s)}</span>`;
 
 async function api(path, opts = {}) {
   const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
@@ -37,18 +38,22 @@ async function loadStatus() {
   const s = await api("/api/status");
   state.status = s; state.tz = s.config.timezone; state.stages = s.stages;
   const pill = $("#status-pill");
-  pill.textContent = s.status; pill.className = `pill st-${s.status}`;
+  pill.textContent = s.status; pill.className = `pill st-${stClass(s.status)}`;
   const dp = $("#dry-pill");
   dp.textContent = s.dry_run ? "DRY-RUN · no uploads" : "LIVE · private uploads";
   dp.className = "pill pill-outline " + (s.dry_run ? "st-Paused" : "st-Running");
-  $("#k-status").innerHTML = `<span class="st-${s.status}">${esc(s.status)}</span>`;
-  $("#k-status-sub").textContent = s.scheduler_paused ? "Scheduler paused" : "Scheduler active";
-  $("#k-next").textContent = s.next_run ? fmtTime(s.next_run) : "Paused";
+  $("#k-status").innerHTML = `<span class="st-${stClass(s.status)}">${esc(s.status)}</span>`;
+  $("#k-status-sub").textContent = !s.config.configured ? "Open Setup to get started" : s.scheduler_paused ? "Scheduler paused" : "Scheduler active";
+  $("#k-next").textContent = s.next_run ? fmtTime(s.next_run) : (s.config.configured ? "Paused" : "—");
   $("#k-next-sub").textContent = `${s.config.slots.join(" & ")} · ${s.config.timezone}`;
   $("#k-today").textContent = s.counts.uploads_today;
   $("#k-today-sub").textContent = `of ${s.config.max_daily_uploads} · ${s.counts.runs_today} run(s) today`;
   $("#k-total").textContent = s.counts.total_uploads;
   $("#k-total-sub").textContent = `${s.counts.dry_runs_completed} successful dry-run(s)`;
+  $("#k-ig").textContent = s.config.instagram_enabled ? s.counts.instagram_published : "Off";
+  $("#k-ig-sub").textContent = s.config.instagram_enabled
+    ? `${s.config.instagram_username ? "@" + s.config.instagram_username + " · " : ""}${s.config.instagram_mode}${s.counts.instagram_pending ? ` · ${s.counts.instagram_pending} awaiting approval` : ""}`
+    : "Enable in Setup";
   $("#k-failed").textContent = s.counts.failed_runs;
   $("#k-failed-sub").textContent = `${s.counts.skipped_runs} skipped slot(s)`;
   const lt = s.latest_track;
@@ -63,8 +68,10 @@ async function loadStatus() {
   $("#btn-pause").disabled = s.scheduler_paused;
   $("#btn-resume").disabled = !s.scheduler_paused;
   const busy = s.status === "Running";
-  $("#btn-run").disabled = busy; $("#btn-run-top").disabled = busy;
-  $("#channel-label").textContent = s.config.channel_url.replace(/^https?:\/\/(www\.)?youtube\.com\//, "");
+  $("#btn-run").disabled = busy || !s.config.configured; $("#btn-run-top").disabled = busy || !s.config.configured;
+  $("#channel-label").textContent = s.config.channel_title || s.config.handle || (s.config.channel_url ? s.config.channel_url.replace(/^https?:\/\/(www\.)?youtube\.com\//, "") : "Not set up yet");
+  $("#setup-dot").className = "nav-dot" + (s.config.configured ? "" : " todo");
+  renderYouTubeConnect(s);
   renderConfig(s);
   if (state.followActive && s.active_run && s.active_run.id !== state.runId) selectRun(s.active_run.id, true);
 }
@@ -72,13 +79,16 @@ async function loadStatus() {
 function renderConfig(s) {
   const c = s.config;
   const rows = [
-    ["Channel", esc(c.channel_url)], ["Claude model", `${esc(c.claude_model)} · effort ${esc(c.claude_effort)}`],
+    ["Channel", c.channel_url ? `${esc(c.channel_title || "")} ${esc(c.channel_url)}` : "— not set (Setup)"],
+    ["Artist / handle", `${esc(c.artist)} · ${esc(c.handle || "—")}`], ["Claude model", `${esc(c.claude_model)} · effort ${esc(c.claude_effort)}`],
     ["Anthropic API key", c.anthropic_configured ? "✓ configured" : "✗ missing"],
     ["Google OAuth client", c.google_client_secrets_present ? "✓ present" : "✗ missing"],
-    ["YouTube OAuth token", c.youtube_token_present ? "✓ authorized" : "✗ not authorized"],
+    ["YouTube OAuth token", c.youtube_token_present ? "✓ connected" : "✗ not connected"],
+    ["Instagram", c.instagram_enabled ? `✓ ${esc(c.instagram_mode)}${c.instagram_username ? " · @" + esc(c.instagram_username) : ""}` : "off"],
+    ["Secrets stored in", s.secret_backend === "keychain" ? "macOS Keychain" : "data/secrets.json (chmod 600)"],
     ["YouTube API key (trends)", c.youtube_api_key_configured ? "✓ configured" : "— optional, not set"],
     ["Trend regions", esc(c.trend_regions.join(", "))], ["Clip length", `${c.clip_range[0]}–${c.clip_range[1]} s`],
-    ["Schedule", `${esc(c.slots.join(", "))} (${esc(c.timezone)})`], ["Upload privacy", "private (enforced, no publishAt)"],
+    ["Schedule", `${esc(c.slots.join(", "))} (${esc(c.timezone)})`], ["YouTube privacy", "private (enforced, no publishAt)"],
     ["FFmpeg", esc(s.tools.ffmpeg.version || "missing")],
   ];
   $("#config").innerHTML = rows.map(([k, v]) => `<div>${k}</div><div>${v}</div>`).join("");
@@ -270,18 +280,48 @@ function renderPreview(d) {
     ${m ? `<div class="subhead">Recommended title</div><div><b>${esc(m.recommended_title)}</b></div>
     <div class="subhead">Description</div><div class="desc">${esc(m.description)}</div>
     <div class="tags">${m.hashtags.map((h) => `<span class="tag">${esc(h)}</span>`).join("")}</div>` : ""}`;
+  renderInstagramCard(d);
+}
+
+function renderInstagramCard(d) {
+  const r = d.run, ig = d.instagram, cfg = state.status?.config || {}, m = r.metadata;
+  const card = $("#instagram-card");
+  let body = "";
+  if (!cfg.instagram_enabled) body = `<div class="muted small">Instagram publishing is off. Turn it on in <a href="#setup">Setup → Instagram Reels</a>.</div>`;
+  else if (r.dry_run) body = `<div class="muted small">Dry-run: nothing is published to Instagram.</div>`;
+  else if (ig && ig.status === "success") body = `<div>Published ✓ ${ig.permalink ? `<a href="${esc(ig.permalink)}" target="_blank" rel="noopener">${esc(ig.permalink)}</a>` : esc(ig.media_id)}</div><div class="muted small">${fmtTime(ig.uploaded_at)}</div>`;
+  else if (ig && ig.status === "uploading") body = `<div>Uploading / processing on Instagram…</div>`;
+  else {
+    const canPublish = r.status === "succeeded" && r.output_path;
+    body = `${ig?.status === "failed" ? `<div class="tl-error">${esc(ig.error || "failed")}</div>` : ""}
+      ${ig?.status === "pending_approval" ? `<div class="small" style="margin-bottom:8px">Waiting for your approval.</div>` : ""}
+      <div class="warnbox">Instagram has no private upload — publishing makes this Reel visible on @${esc(cfg.instagram_username || "your account")} immediately.</div>
+      <button class="btn primary" id="btn-ig-publish" ${canPublish ? "" : "disabled"}>Publish to Instagram</button>`;
+  }
+  card.innerHTML = `<div class="card-head"><h3>Instagram Reel</h3>${ig ? statusBadge(ig.status) : ""}</div>${body}
+    ${m?.instagram_caption ? `<div class="subhead">Caption (written by Claude)</div><div class="desc">${esc(m.instagram_caption)}</div>` : ""}`;
+  const btn = $("#btn-ig-publish");
+  if (btn) btn.addEventListener("click", async () => {
+    if (!confirm("Publish this Reel to Instagram now? It will be visible publicly on your account.")) return;
+    btn.disabled = true;
+    try { const res = await api(`/api/runs/${r.id}/instagram`, { method: "POST" }); toast(res.message); }
+    catch (e) { toast(e.message, true); btn.disabled = false; }
+  });
 }
 
 /* ---------------------------------------------------------------- history */
 async function loadHistory() {
   const q = encodeURIComponent($("#history-q").value.trim());
   const rows = await api(`/api/uploads?q=${q}&include_dry_runs=${$("#history-dry").checked}`);
-  $("#history-table").innerHTML = `<tr><th>Date</th><th>Track</th><th>Source video</th><th>YouTube video ID</th><th>Title</th><th>Privacy</th><th>Result</th></tr>` +
-    (rows.length ? rows.map((u) => `<tr><td>${fmtTime(u.uploaded_at || u.created_at)}</td><td>${esc(u.track_title)}</td><td>${ytLink(u.source_video_id)}</td>
-      <td>${u.youtube_video_id ? `<a target="_blank" rel="noopener" href="https://studio.youtube.com/video/${encodeURIComponent(u.youtube_video_id)}/edit">${esc(u.youtube_video_id)}</a>` : "—"}</td>
+  $("#history-table").innerHTML = `<tr><th>Date</th><th>Platform</th><th>Track</th><th>Source video</th><th>Published ID</th><th>Title</th><th>Privacy</th><th>Result</th></tr>` +
+    (rows.length ? rows.map((u) => `<tr><td>${fmtTime(u.uploaded_at || u.created_at)}</td>
+      <td><span class="platform ${esc(u.platform || "youtube")}">${u.platform === "instagram" ? "Instagram" : "YouTube"}</span></td>
+      <td>${esc(u.track_title)}</td><td>${ytLink(u.source_video_id)}</td>
+      <td>${u.platform === "instagram" ? (u.permalink ? `<a target="_blank" rel="noopener" href="${esc(u.permalink)}">${esc(u.media_id || "Reel")}</a>` : esc(u.media_id || "—"))
+        : u.youtube_video_id ? `<a target="_blank" rel="noopener" href="https://studio.youtube.com/video/${encodeURIComponent(u.youtube_video_id)}/edit">${esc(u.youtube_video_id)}</a>` : "—"}</td>
       <td>${esc(u.title || "—")}</td><td>${esc(u.privacy_status || "—")}</td>
-      <td>${statusBadge(u.status === "success" ? "succeeded" : u.status === "dry-run" ? "skipped" : u.status === "failed" ? "failed" : u.status)} ${u.status === "dry-run" ? '<span class="muted small">dry-run</span>' : ""}${u.error ? `<div class="small bad">${esc(u.error.slice(0, 160))}</div>` : ""}</td></tr>`).join("")
-      : `<tr><td colspan="7" class="muted">No uploads yet.</td></tr>`);
+      <td>${statusBadge(u.status === "success" ? "succeeded" : u.status === "dry-run" || u.status === "pending_approval" ? "skipped" : u.status === "failed" ? "failed" : u.status)} ${u.status === "dry-run" ? '<span class="muted small">dry-run</span>' : ""}${u.error ? `<div class="small bad">${esc(u.error.slice(0, 160))}</div>` : ""}</td></tr>`).join("")
+      : `<tr><td colspan="8" class="muted">No uploads yet.</td></tr>`);
 }
 
 /* ------------------------------------------------------------------- logs */
@@ -385,7 +425,7 @@ function connect() {
       case "stage": if (ev.stage?.run_id === state.runId) refreshDetail(); break;
       case "candidates": case "decision": if (ev.run_id === state.runId) refreshDetail(); break;
       case "upload_progress": $("#progress-run").textContent = `Uploading… ${ev.percent}%`; break;
-      case "status": refreshStatus(); break;
+      case "status": refreshStatus(); refreshSetupValues(); break;
     }
   };
 }
@@ -400,7 +440,164 @@ function tickClock() {
 }
 
 bindControls();
-refreshAll();
+bindSetup();
+refreshAll().then(() => { if (state.status && !state.status.config.configured && !location.hash) location.hash = "#setup"; });
+loadSetup().catch((e) => toast("Could not load Setup: " + e.message, true));
 connect();
 tickClock(); setInterval(tickClock, 1000);
 setInterval(() => loadStatus().catch(() => {}), 30000);
+
+
+/* ------------------------------------------------------------------ setup */
+const setup = { schema: null, values: {}, dirty: {} };
+const GROUP_INTRO = {
+  channel: "Any YouTube channel with music videos. Only your own uploads are used as sources.",
+  ai: "Claude chooses the source video, the clip and the metadata. Your key is stored in the macOS Keychain.",
+  youtube: "Connect YouTube for analytics and private uploads: create a Google Cloud project, enable YouTube Data API v3 and YouTube Analytics API, create an OAuth client of type “Desktop app”, then upload its JSON here and click Connect.",
+  instagram: "Publishes each Short as a Reel to an Instagram professional (Business/Creator) account. Requires a token with instagram_business_basic + instagram_business_content_publish.",
+  branding: "How the rendered Short looks.",
+  schedule: "When the automation runs. Missed slots (Mac asleep/off) are skipped, never caught up.",
+  pipeline: "Which channel videos are eligible for Claude to consider.",
+};
+const TESTS = { channel: ["channel", "Verify channel"], ai: ["anthropic", "Test API key"], instagram: ["instagram", "Test Instagram"] };
+
+async function loadSetup() {
+  const cfg = await api("/api/config");
+  setup.schema = cfg; setup.values = cfg.values; setup.dirty = {};
+  renderSetup(cfg);
+}
+const refreshSetupValues = debounce(async () => {
+  if (!setup.schema || Object.keys(setup.dirty).length) return; // never clobber unsaved edits
+  try { await loadSetup(); } catch {}
+}, 800);
+
+function fieldInput(f, v) {
+  const id = `cfg-${f.key}`;
+  if (f.type === "bool") return `<label class="switch" style="margin:0"><input type="checkbox" id="${id}" ${v ? "checked" : ""}><span class="slider"></span><span class="small muted">${v ? "On" : "Off"}</span></label>`;
+  if (f.type === "select") return `<select id="${id}">${f.options.map((o) => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+  if (f.type === "secret") return `<div class="secret-row"><input type="password" id="${id}" autocomplete="off" placeholder="${v?.set ? "Saved " + esc(v.hint || "••••") + " — type to replace" : "Not set"}">${v?.set ? `<button class="btn small-btn" data-clear="${f.key}" type="button">Remove</button>` : ""}</div>`;
+  if (f.type === "color") return `<div class="color-row"><input type="color" id="${id}" value="${esc(v || "#ffffff")}"><span class="mono small">${esc(v)}</span></div>`;
+  if (f.type === "int") return `<input type="number" id="${id}" value="${esc(v)}" ${f.min != null ? `min="${f.min}"` : ""} ${f.max != null ? `max="${f.max}"` : ""}>`;
+  const val = Array.isArray(v) ? v.join(", ") : v ?? "";
+  return `<input type="text" id="${id}" value="${esc(val)}" placeholder="${esc(f.placeholder || "")}" spellcheck="false">`;
+}
+
+function renderSetup(cfg) {
+  const s = state.status;
+  const v = cfg.values, r = cfg.resolved;
+  const steps = [
+    [!!v.channel_url, "Add your YouTube channel URL and click Verify channel"],
+    [!!v.anthropic_api_key?.set, "Add your Anthropic API key"],
+    [!!s?.youtube_auth?.connected, "Connect YouTube (analytics + private uploads) — optional for dry-runs"],
+    [!!v.instagram_enabled, "Optionally connect Instagram Reels"],
+    [false, "Run a dry-run, review it, then turn off dry-run in Controls"],
+  ];
+  $("#setup-sub").textContent = `Saved permanently · secrets in ${cfg.secret_backend === "keychain" ? "macOS Keychain" : "data/secrets.json"}`;
+  $("#setup-intro").innerHTML = `<div class="card-head"><h3>Getting started</h3>${r.channel_title ? `<span class="badge st-succeeded">${esc(r.channel_title)}</span>` : ""}</div>
+    <div class="small muted">Everything you enter here is saved and reused every time the app starts — you only do this once.</div>
+    <ol class="small">${steps.map(([done, t]) => `<li class="${done ? "done" : ""}">${done ? "✓ " : ""}${esc(t)}</li>`).join("")}</ol>`;
+
+  const groups = cfg.groups.map((g) => {
+    const fields = cfg.fields.filter((f) => f.group === g.id);
+    let extra = "";
+    if (g.id === "channel" && r.channel_title) extra = `<div class="small ok" style="margin-top:8px">✓ ${esc(r.channel_title)} (${esc(r.channel_id)}) · artist “${esc(r.artist)}” · handle ${esc(r.handle || "—")}</div>`;
+    if (g.id === "instagram") extra = `<div class="warnbox" style="margin-top:12px">Instagram has no private or draft uploads. When enabled (and dry-run is off), Reels are published publicly. Choose “approval” to review each one first.</div>${r.instagram_username ? `<div class="small ok">✓ @${esc(r.instagram_username)}</div>` : ""}`;
+    if (g.id === "youtube") extra = `<div id="yt-connect"></div>`;
+    const test = TESTS[g.id];
+    return `<div class="card" data-group="${g.id}"><div class="card-head"><h3>${esc(g.label)}</h3></div>
+      <div class="small muted" style="margin:-6px 0 12px">${esc(GROUP_INTRO[g.id] || "")}</div>
+      <div class="form-grid">${fields.map((f) => `<div class="fld" data-key="${f.key}"><label for="cfg-${f.key}">${esc(f.label)}${f.required ? ' <span class="req">*</span>' : ""}</label>
+        ${fieldInput(f, v[f.key])}${f.help ? `<div class="help">${esc(f.help)}</div>` : ""}</div>`).join("")}</div>
+      ${extra}
+      ${test ? `<div class="group-actions"><button class="btn small-btn" data-test="${test[0]}" type="button">${test[1]}</button><span class="test-result" id="test-${test[0]}"></span></div>` : ""}
+    </div>`;
+  });
+  $("#setup-groups").innerHTML = groups.join("");
+  if (state.status) renderYouTubeConnect(state.status);
+  $("#setup-status").textContent = "";
+}
+
+function readField(f) {
+  const el = document.getElementById(`cfg-${f.key}`);
+  if (!el) return undefined;
+  if (f.type === "bool") return el.checked;
+  if (f.type === "int") return el.value === "" ? null : Number(el.value);
+  if (f.type === "secret") return el.value.trim() || undefined;
+  return el.value;
+}
+
+function bindSetup() {
+  const groups = $("#setup-groups");
+  groups.addEventListener("input", (e) => {
+    const wrap = e.target.closest(".fld"); if (!wrap) return;
+    const f = setup.schema.fields.find((x) => x.key === wrap.dataset.key);
+    const val = readField(f);
+    if (val === undefined) delete setup.dirty[f.key]; else setup.dirty[f.key] = val;
+    wrap.classList.add("dirty");
+    if (f.type === "bool") wrap.querySelector(".switch .small").textContent = val ? "On" : "Off";
+    if (f.type === "color") wrap.querySelector(".mono").textContent = val;
+    $("#setup-status").textContent = `${Object.keys(setup.dirty).length} unsaved change(s)`;
+  });
+  groups.addEventListener("click", async (e) => {
+    const clear = e.target.closest("[data-clear]");
+    if (clear) {
+      if (!confirm("Remove this saved secret?")) return;
+      try { await api("/api/config", { method: "PUT", body: JSON.stringify({ values: { [clear.dataset.clear]: "" } }) }); toast("Removed"); await loadSetup(); loadStatus(); }
+      catch (err) { toast(err.message, true); }
+      return;
+    }
+    const test = e.target.closest("[data-test]");
+    if (test) {
+      if (Object.keys(setup.dirty).length && !(await saveSetup(true))) return;
+      const out = $(`#test-${test.dataset.test}`);
+      out.className = "test-result muted"; out.textContent = "Testing…"; test.disabled = true;
+      try { const res = await api(`/api/config/test/${test.dataset.test}`, { method: "POST" }); out.className = "test-result ok"; out.textContent = "✓ " + res.message; await loadSetup(); loadStatus(); }
+      catch (err) { out.className = "test-result bad"; out.textContent = "✕ " + err.message; }
+      finally { test.disabled = false; }
+      return;
+    }
+    const act = e.target.closest("[data-yt]");
+    if (act) youtubeAction(act.dataset.yt);
+  });
+  groups.addEventListener("change", async (e) => {
+    if (e.target.id !== "yt-client-file" || !e.target.files.length) return;
+    const content = await e.target.files[0].text();
+    try { await api("/api/youtube/client-secret", { method: "POST", body: JSON.stringify({ content }) }); toast("Google OAuth client saved"); loadStatus(); }
+    catch (err) { toast(err.message, true); }
+    e.target.value = "";
+  });
+  $("#btn-save-setup").addEventListener("click", () => saveSetup(false));
+}
+
+async function saveSetup(quiet) {
+  const changes = { ...setup.dirty };
+  if (!Object.keys(changes).length) { if (!quiet) toast("No changes to save"); return true; }
+  if (changes.instagram_enabled === true && !confirm("Enable Instagram publishing? Instagram has no private upload: when dry-run is off, Reels will be published publicly" + ((changes.instagram_mode || setup.values.instagram_mode) === "automatic" ? " automatically after every run." : " after you approve each one."))) return false;
+  try {
+    const res = await api("/api/config", { method: "PUT", body: JSON.stringify({ values: changes }) });
+    toast(`Saved ${res.changed.length} setting(s)`);
+    await loadSetup(); await loadStatus();
+    return true;
+  } catch (err) { $("#setup-status").textContent = err.message; toast(err.message, true); return false; }
+}
+
+function renderYouTubeConnect(s) {
+  const box = document.getElementById("yt-connect"); if (!box) return;
+  const a = s.youtube_auth || {};
+  box.innerHTML = `<div class="subhead">YouTube connection</div>
+    <div class="group-actions" style="margin-top:4px">
+      <label class="btn small-btn" style="cursor:pointer">${a.client_secret_present ? "Replace" : "Upload"} OAuth client JSON<input type="file" id="yt-client-file" accept=".json,application/json" hidden></label>
+      <span class="small ${a.client_secret_present ? "ok" : "muted"}">${a.client_secret_present ? "✓ client saved" : "no client file yet"}</span>
+      ${a.connected ? `<button class="btn small-btn" data-test="youtube" type="button">Test connection</button><button class="btn small-btn" data-yt="disconnect" type="button">Disconnect</button>`
+        : `<button class="btn small-btn primary" data-yt="connect" type="button" ${a.client_secret_present && a.state !== "waiting" ? "" : "disabled"}>Connect YouTube</button>`}
+      <span class="test-result ${a.connected ? "ok" : a.state === "error" ? "bad" : "muted"}" id="test-youtube">${a.connected ? "✓ Connected" + (a.message ? " · " + esc(a.message) : "") : esc(a.message || "Not connected")}</span>
+    </div>`;
+}
+
+async function youtubeAction(kind) {
+  try {
+    if (kind === "disconnect" && !confirm("Disconnect YouTube? Uploads stop and dry-run is re-enabled until you reconnect.")) return;
+    const res = await api(`/api/youtube/${kind}`, { method: "POST" });
+    toast(res.message || "Done"); loadStatus();
+  } catch (err) { toast(err.message, true); }
+}

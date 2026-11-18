@@ -150,7 +150,7 @@ def render_short(*, source: Path, start: float, end: float, title: str, artist: 
     title_file, artist_file, handle_file = work_dir / "title.txt", work_dir / "artist.txt", work_dir / "handle.txt"
     title_file.write_text(_wrap_title(title), encoding="utf-8")
     artist_file.write_text(strip_unrenderable(artist), encoding="utf-8")
-    handle_file.write_text(settings.brand_handle, encoding="utf-8")
+    handle_file.write_text(strip_unrenderable(settings.effective_handle), encoding="utf-8")
     ass_file = work_dir / "lyrics.ass"
     lyric_count = build_ass(cues, start, end, ass_file) if cues else 0
     graph = build_filtergraph(duration=duration, src_w=int(vstream["width"]), src_h=int(vstream["height"]),

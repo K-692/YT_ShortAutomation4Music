@@ -115,6 +115,14 @@ MIGRATIONS: list[str] = [
         value TEXT NOT NULL
     );
     """,
+    # v2 — multi-platform uploads (YouTube + Instagram)
+    """
+    ALTER TABLE uploads ADD COLUMN platform TEXT NOT NULL DEFAULT 'youtube';
+    ALTER TABLE uploads ADD COLUMN container_id TEXT;
+    ALTER TABLE uploads ADD COLUMN permalink TEXT;
+    ALTER TABLE uploads ADD COLUMN media_id TEXT;
+    CREATE INDEX idx_uploads_platform ON uploads(platform, source_video_id);
+    """,
 ]
 
 
@@ -248,8 +256,11 @@ class Database:
         with self.connect() as conn:
             q = lambda sql, *a: conn.execute(sql, a).fetchone()[0]  # noqa: E731
             return {
-                "total_uploads": q("SELECT COUNT(*) FROM uploads WHERE status='success'"),
-                "uploads_today": q("SELECT COUNT(*) FROM uploads WHERE status='success' AND uploaded_at>=?", day_start_utc),
+                "total_uploads": q("SELECT COUNT(*) FROM uploads WHERE platform='youtube' AND status='success'"),
+                "uploads_today": q("SELECT COUNT(*) FROM uploads WHERE platform='youtube' AND status='success'"
+                                   " AND uploaded_at>=?", day_start_utc),
+                "instagram_published": q("SELECT COUNT(*) FROM uploads WHERE platform='instagram' AND status='success'"),
+                "instagram_pending": q("SELECT COUNT(*) FROM uploads WHERE platform='instagram' AND status='pending_approval'"),
                 "failed_runs": q("SELECT COUNT(*) FROM runs WHERE status='failed'"),
                 "dry_runs_completed": q("SELECT COUNT(*) FROM runs WHERE status='succeeded' AND dry_run=1"),
                 "runs_today": q("SELECT COUNT(*) FROM runs WHERE created_at>=? AND status!='skipped'", day_start_utc),
@@ -336,26 +347,43 @@ class Database:
         """Sources that were uploaded (or may have been: an upload in progress/unknown)."""
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT DISTINCT source_video_id FROM uploads WHERE status IN ('success','uploading','unknown')").fetchall()
+                "SELECT DISTINCT source_video_id FROM uploads WHERE platform='youtube'"
+                " AND status IN ('success','uploading','unknown')").fetchall()
         return {r[0] for r in rows}
 
-    def create_upload(self, run_id: int, source_video_id: str, track_title: str, title: str) -> int:
+    def create_upload(self, run_id: int, source_video_id: str, track_title: str, title: str,
+                      platform: str = "youtube", status: str = "uploading") -> int:
+        privacy = "private" if platform == "youtube" else "public (Instagram has no private upload)"
         with self.tx() as conn:
             cur = conn.execute(
-                "INSERT INTO uploads(run_id,source_video_id,track_title,title,status,created_at,privacy_status)"
-                " VALUES(?,?,?,?,?,?,?)",
-                (run_id, source_video_id, track_title, title, "uploading", utcnow(), "private"),
+                "INSERT INTO uploads(run_id,source_video_id,track_title,title,status,created_at,privacy_status,platform)"
+                " VALUES(?,?,?,?,?,?,?,?)",
+                (run_id, source_video_id, track_title, title, status, utcnow(), privacy, platform),
             )
             return cur.lastrowid
+
+    def instagram_upload_for_source(self, source_video_id: str) -> dict | None:
+        """Most relevant Instagram record for a source: published first, then in-progress."""
+        with self.connect() as conn:
+            return _row(conn.execute(
+                "SELECT * FROM uploads WHERE platform='instagram' AND source_video_id=?"
+                " ORDER BY CASE status WHEN 'success' THEN 0 WHEN 'uploading' THEN 1 WHEN 'pending_approval' THEN 2 ELSE 3 END,"
+                " id DESC LIMIT 1", (source_video_id,)).fetchone())
+
+    def instagram_published_today(self, day_start_utc: str) -> int:
+        with self.connect() as conn:
+            return conn.execute("SELECT COUNT(*) FROM uploads WHERE platform='instagram' AND status='success'"
+                                " AND uploaded_at>=?", (day_start_utc,)).fetchone()[0]
 
     def update_upload(self, upload_id: int, **fields: Any) -> None:
         cols = ", ".join(f"{k}=?" for k in fields)
         with self.tx() as conn:
             conn.execute(f"UPDATE uploads SET {cols} WHERE id=?", (*fields.values(), upload_id))
 
-    def upload_for_run(self, run_id: int) -> dict | None:
+    def upload_for_run(self, run_id: int, platform: str = "youtube") -> dict | None:
         with self.connect() as conn:
-            return _row(conn.execute("SELECT * FROM uploads WHERE run_id=? ORDER BY id DESC LIMIT 1", (run_id,)).fetchone())
+            return _row(conn.execute("SELECT * FROM uploads WHERE run_id=? AND platform=? ORDER BY id DESC LIMIT 1",
+                                     (run_id, platform)).fetchone())
 
     def search_uploads(self, q: str = "", limit: int = 200) -> list[dict]:
         like = f"%{q}%"
@@ -363,7 +391,7 @@ class Database:
             rows = conn.execute(
                 "SELECT u.*, r.dry_run, r.trigger FROM uploads u JOIN runs r ON r.id=u.run_id"
                 " WHERE u.track_title LIKE ? OR u.title LIKE ? OR u.source_video_id LIKE ? OR IFNULL(u.youtube_video_id,'') LIKE ?"
-                " ORDER BY u.id DESC LIMIT ?", (like, like, like, like, limit)).fetchall()
+                " OR u.platform LIKE ? ORDER BY u.id DESC LIMIT ?", (like, like, like, like, like, limit)).fetchall()
         return [_row(r) for r in rows]
 
     # -------------------------------------------------------------------- logs

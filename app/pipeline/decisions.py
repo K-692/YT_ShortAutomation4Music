@@ -23,7 +23,8 @@ def _j(obj: Any) -> str:
 
 
 # --------------------------------------------------------------------- source
-SOURCE_SYSTEM = f"""You are the music programming director for the YouTube channel {settings.channel_url}.
+def SOURCE_SYSTEM() -> str:
+    return f"""You are the music programming director for the YouTube channel {settings.channel_url} (artist: {settings.effective_artist}).
 Your job: choose which ONE of the channel's own long-form music videos should be cut into the next YouTube Short.
 Consider: historical performance on this channel (analytics), audience engagement, how well the track suits a
 15–40 second vertical music clip, recency/variety, and any genuine overlap with current music trends provided.
@@ -53,7 +54,7 @@ def select_source(claude: ClaudeClient, evidence: dict) -> tuple[SourceSelection
 
     content = [{"type": "text", "text": "Evidence (JSON):\n" + _j(evidence) +
                 "\n\nRank the candidates and select the best source video for today's Short."}]
-    return claude.ask_json(system=SOURCE_SYSTEM, content=content, model_cls=SourceSelection, validate=validate)
+    return claude.ask_json(system=SOURCE_SYSTEM(), content=content, model_cls=SourceSelection, validate=validate)
 
 
 def select_next_source(claude: ClaudeClient, evidence: dict, previous: dict, failures: list[dict]) -> tuple[NextCandidate, dict, dict]:
@@ -72,11 +73,12 @@ def select_next_source(claude: ClaudeClient, evidence: dict, previous: dict, fai
                 "\n\nThese selections could not be downloaded:\n" + _j(failures) +
                 "\n\nRemaining eligible candidate IDs: " + _j(sorted(ids)) +
                 "\n\nSelect the next-best remaining candidate and explain briefly."}]
-    return claude.ask_json(system=SOURCE_SYSTEM, content=content, model_cls=NextCandidate, validate=validate)
+    return claude.ask_json(system=SOURCE_SYSTEM(), content=content, model_cls=NextCandidate, validate=validate)
 
 
 # ----------------------------------------------------------------------- clip
-CLIP_SYSTEM = f"""You are an expert music editor choosing the single best section of a song for a YouTube Short.
+def CLIP_SYSTEM() -> str:
+    return f"""You are an expert music editor choosing the single best section of a song for a YouTube Short.
 IMPORTANT LIMITATION: you cannot hear the audio or watch the full video. You are given timestamped numeric
 audio-analysis results (loudness, onset activity, beats, structural transitions, repetition/chorus-likeness),
 captions/lyrics only if they genuinely exist, the video description, chapters, and a few still frames with their
@@ -107,15 +109,17 @@ def select_clip(claude: ClaudeClient, evidence: dict, frames: list[dict]) -> tup
         content.append({"type": "text", "text": f"Still frame at {f['time']:.1f}s:"})
         content.append(image_block(f["path"]))
     content.append({"type": "text", "text": f"Choose the best {lo}–{hi} second section. Track duration: {duration:.2f}s."})
-    return claude.ask_json(system=CLIP_SYSTEM, content=content, model_cls=ClipSelection, validate=validate)
+    return claude.ask_json(system=CLIP_SYSTEM(), content=content, model_cls=ClipSelection, validate=validate)
 
 
 # ------------------------------------------------------------------- metadata
-META_SYSTEM = f"""You write YouTube Shorts metadata for the music channel {settings.channel_url}
-(artist: {settings.artist_name}). Produce 3–5 distinct title options (each ≤ 90 characters), pick a
+def META_SYSTEM() -> str:
+    return f"""You write YouTube Shorts and Instagram Reels metadata for the music channel {settings.channel_url}
+(artist: {settings.effective_artist}). Produce 3–5 distinct title options (each ≤ 90 characters), pick a
 recommended_title that is exactly one of them, one description (≤ 1500 characters, include the artist/track
 credit and a pointer to the full track on the channel), 5–12 relevant hashtags (include #Shorts), and a short
-explanation of your metadata strategy. Only reference trends that appear in the supplied evidence.
+explanation of your metadata strategy. Also write instagram_caption: a natural Instagram Reels caption
+(≤ 1500 characters, a hook line, the artist/track credit, "full track on YouTube" pointer, then ≤ 15 hashtags). Only reference trends that appear in the supplied evidence.
 Do not promise or predict performance. Do not invent lyrics; only quote caption text that is supplied.
 {NO_FABRICATION}"""
 
@@ -134,6 +138,10 @@ def generate_metadata(claude: ClaudeClient, evidence: dict) -> tuple[MetadataRes
             raise ValueError("titles may not contain < or > characters (YouTube rejects them)")
         if not 3 <= len(r.hashtags) <= 15:
             raise ValueError("provide 3 to 15 hashtags")
+        if not r.instagram_caption.strip() or len(r.instagram_caption) > 2200:
+            raise ValueError("instagram_caption must be 1-2200 characters")
+        if r.instagram_caption.count("#") > 30:
+            raise ValueError("instagram_caption may contain at most 30 hashtags")
 
     content = [{"type": "text", "text": "Evidence (JSON):\n" + _j(evidence) + "\n\nGenerate the Short's metadata."}]
-    return claude.ask_json(system=META_SYSTEM, content=content, model_cls=MetadataResult, validate=validate)
+    return claude.ask_json(system=META_SYSTEM(), content=content, model_cls=MetadataResult, validate=validate)

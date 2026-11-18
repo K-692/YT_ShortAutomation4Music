@@ -42,11 +42,16 @@ def _extract_json(text: str) -> Any:
 class ClaudeClient:
     def __init__(self, client: Any | None = None):
         self._client = client
+        self._owned = False
+        self._key = None
         self._structured_supported = True
 
     @property
     def client(self):
+        if self._client is not None and self._owned and self._key != settings.anthropic_api_key:
+            self._client = None  # key changed in Setup
         if self._client is None:
+            self._owned, self._key = True, settings.anthropic_api_key
             if not settings.anthropic_api_key:
                 raise ClaudeError("ANTHROPIC_API_KEY is not configured in .env")
             self._client = anthropic.Anthropic(api_key=settings.anthropic_api_key, base_url=settings.anthropic_base_url,

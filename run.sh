@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start the IamKrish Shorts Automation (dashboard + scheduler) in one process.
+# Start Music Shorts Automation (dashboard + scheduler) in one process.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -19,10 +19,11 @@ for tool in ffmpeg ffprobe; do
   fi
 done
 
-if [ ! -f .env ]; then
-  echo "No .env found — copying .env.example (DRY_RUN=true). Add your ANTHROPIC_API_KEY to .env."
-  cp .env.example .env
+# Pick up keyring etc. if requirements changed since .venv was created.
+if ! python -c "import keyring" 2>/dev/null; then
+  pip install -q -r requirements.txt
 fi
 
-echo "Starting Shorts Automation — dashboard: http://127.0.0.1:${PORT:-8000}  (Ctrl+C to stop)"
+echo "Starting Music Shorts Automation — dashboard: http://127.0.0.1:${PORT:-8000}  (Ctrl+C to stop)"
+echo "First time? Open the dashboard → Setup to add your channel and API keys (saved permanently)."
 exec python main.py

@@ -64,12 +64,15 @@ class Manager:
         self.db = db
         self.bus = bus
         self.runner = runner
-        self.tz = ZoneInfo(settings.timezone)
         self._run_lock = asyncio.Lock()
         self._task: asyncio.Task | None = None
         self._loop_task: asyncio.Task | None = None
         self._stopping = False
         self.started_at = datetime.now(self.tz)
+
+    @property
+    def tz(self) -> ZoneInfo:
+        return ZoneInfo(settings.timezone)  # read live so Setup changes apply without restart
 
     # ---------------------------------------------------------------- state
     @property
@@ -131,6 +134,8 @@ class Manager:
 
     # ------------------------------------------------------------- scheduler
     async def tick(self, now: datetime | None = None) -> None:
+        if not settings.is_configured:
+            return  # nothing to schedule until Setup has a channel and a Claude key
         now = now or datetime.now(self.tz)
         grace = timedelta(minutes=settings.slot_grace_minutes)
         due, missed = evaluate_slots(now, self.tz, grace, self.db.run_exists_for_slot)
@@ -176,7 +181,18 @@ class Manager:
             except (asyncio.TimeoutError, asyncio.CancelledError):
                 log.error("Active run did not stop in time")
 
+    async def approve_instagram(self, run_id: int) -> tuple[bool, str]:
+        if self.busy:
+            return False, "Wait for the current pipeline run to finish"
+        upload = self.db.upload_for_run(run_id, "instagram")
+        if upload and upload["status"] in ("success", "uploading"):
+            return False, f"Instagram upload already {upload['status']}"
+        async with self._run_lock:
+            self._task = asyncio.create_task(asyncio.to_thread(self.runner.approve_instagram, run_id),
+                                             name=f"instagram-{run_id}")
+        return True, "Publishing to Instagram…"
+
     def next_run(self) -> str | None:
-        if self.paused:
+        if self.paused or not settings.is_configured:
             return None
         return next_slot(datetime.now(self.tz), self.tz).isoformat()

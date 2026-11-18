@@ -12,7 +12,7 @@
   <aside class="sidebar">
     <div class="brand">
       <div class="logo">▶</div>
-      <div><div class="brand-name">Shorts Automation</div><div class="brand-sub" id="channel-label">@IamKrishMusic</div></div>
+      <div><div class="brand-name">Shorts Automation</div><div class="brand-sub" id="channel-label">Not set up yet</div></div>
     </div>
     <nav id="nav">
       <a href="#overview" class="active" data-section="overview"><span>◎</span>Overview</a>
@@ -22,6 +22,7 @@
       <a href="#history" data-section="history"><span>☰</span>Upload History</a>
       <a href="#logs" data-section="logs"><span>⌘</span>Logs</a>
       <a href="#controls" data-section="controls"><span>⚙</span>Controls</a>
+      <a href="#setup" data-section="setup"><span>✎</span>Setup <span class="nav-dot" id="setup-dot"></span></a>
     </nav>
     <div class="side-foot">
       <div class="conn"><span class="dot" id="sse-dot"></span><span id="sse-label">Connecting…</span></div>
@@ -52,6 +53,7 @@
         <div class="card kpi"><div class="kpi-label">Next scheduled run</div><div class="kpi-value" id="k-next">—</div><div class="kpi-sub" id="k-next-sub"></div></div>
         <div class="card kpi"><div class="kpi-label">Uploads today</div><div class="kpi-value" id="k-today">0</div><div class="kpi-sub" id="k-today-sub"></div></div>
         <div class="card kpi"><div class="kpi-label">Total successful uploads</div><div class="kpi-value" id="k-total">0</div><div class="kpi-sub" id="k-total-sub"></div></div>
+        <div class="card kpi"><div class="kpi-label">Instagram Reels</div><div class="kpi-value" id="k-ig">—</div><div class="kpi-sub" id="k-ig-sub"></div></div>
         <div class="card kpi"><div class="kpi-label">Failed runs</div><div class="kpi-value" id="k-failed">0</div><div class="kpi-sub" id="k-failed-sub"></div></div>
       </div>
       <div class="grid two">
@@ -112,7 +114,10 @@
         <div class="card phone-card">
           <div class="phone" id="phone"><div class="muted center">No rendered Short for this run.</div></div>
         </div>
-        <div class="card" id="preview-info"></div>
+        <div>
+          <div class="card" id="preview-info"></div>
+          <div class="card" id="instagram-card"></div>
+        </div>
       </div>
     </section>
 
@@ -179,6 +184,17 @@
       <div class="card">
         <div class="card-head"><h3>Configuration</h3><span class="muted small">secrets are never displayed</span></div>
         <div id="config" class="kv"></div>
+      </div>
+    </section>
+
+    <!-- H. Setup -->
+    <section id="setup" class="section">
+      <h2>Setup <span class="muted small" id="setup-sub"></span></h2>
+      <div class="card setup-intro" id="setup-intro"></div>
+      <div id="setup-groups"></div>
+      <div class="setup-actions">
+        <span class="muted small" id="setup-status"></span>
+        <button class="btn primary" id="btn-save-setup">Save settings</button>
       </div>
     </section>
   </main>
