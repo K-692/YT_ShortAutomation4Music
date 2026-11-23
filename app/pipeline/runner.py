@@ -192,6 +192,9 @@ class PipelineRunner:
                         (work / name).unlink(missing_ok=True)
                     except OSError:
                         pass
+                if not dry_run:
+                    # Uploaded: drop all older videos and edits; keep only this run's Short for the dashboard.
+                    cleanup_storage(run_id)
         return status
 
     # --------------------------------------------------------------- resume
@@ -492,7 +495,7 @@ class PipelineRunner:
                 raise YouTubeAuthError(f"Authorized channel {me['id']} ({me['title']}) is not the target channel {expected}")
             existing = self.yt.find_existing_upload(source_id, me["uploads_playlist"])
             body = YouTubeService.build_upload_body(metadata["recommended_title"],
-                                                    metadata["description"] + "\n\n" + " ".join(metadata["hashtags"]),
+                                                    _compose_description(metadata, source_id),
                                                     [h.lstrip("#") for h in metadata["hashtags"]], source_id)
             upload_id = self.db.create_upload(run_id, source_id, track_title, metadata["recommended_title"])
             if existing:
@@ -621,7 +624,35 @@ def _public_run(run: dict | None) -> dict | None:
     return {k: v for k, v in run.items() if k not in ("metadata",)} | {"has_metadata": bool(run.get("metadata"))}
 
 
-def cleanup_old_work(keep_last: int = 20) -> None:
-    dirs = sorted(settings.work_dir.glob("run_*"), key=lambda p: p.stat().st_mtime, reverse=True)
-    for d in dirs[keep_last:]:
-        shutil.rmtree(d, ignore_errors=True)
+def _compose_description(metadata: dict, source_id: str) -> str:
+    """Model-written text + full-track link + hashtags (#Shorts first), as a tidy block layout."""
+    tags = sorted(metadata["hashtags"], key=lambda h: h.lower() != "#shorts")
+    body = metadata["description"].strip()
+    return f"{body}\n\n🎧 Full track: https://youtu.be/{source_id}\n\n{' '.join(tags)}"
+
+
+def cleanup_storage(keep_run_id: int | None = None) -> dict:
+    """Delete generated videos and edit leftovers; keep only the files of `keep_run_id`.
+
+    Removes every render in the output folder (except the kept run's Short) and every
+    per-run working folder. Source downloads and intermediates live in the working folders.
+    """
+    keep = f"run_{keep_run_id}_" if keep_run_id else None
+    freed, files = 0, 0
+    for f in settings.output_dir.glob("*"):
+        if not f.is_file() or (keep and f.name.startswith(keep) and ".partial" not in f.name):
+            continue
+        try:
+            freed += f.stat().st_size
+            f.unlink()
+            files += 1
+        except OSError:
+            pass
+    for d in settings.work_dir.glob("run_*"):
+        if d.is_dir():
+            freed += sum(x.stat().st_size for x in d.rglob("*") if x.is_file())
+            shutil.rmtree(d, ignore_errors=True)
+            files += 1
+    if files:
+        log.info("Storage cleanup: removed %d item(s), freed %.1f MB", files, freed / 1e6)
+    return {"removed": files, "freed_bytes": freed}

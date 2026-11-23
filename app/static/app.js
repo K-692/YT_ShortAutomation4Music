@@ -104,7 +104,7 @@ function renderShort(d) {
   const player = $("#player"), cur = player.querySelector("video");
   if (v?.file) {
     if (!cur || cur.dataset.src !== v.file)
-      player.innerHTML = `<video controls playsinline preload="metadata" data-src="${esc(v.file)}" ${v.poster ? `poster="${esc(v.poster)}"` : ""} src="${esc(v.file)}"></video>`;
+      player.innerHTML = `<video controls playsinline preload="metadata" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'empty',textContent:'Video removed to save space'}))" data-src="${esc(v.file)}" ${v.poster ? `poster="${esc(v.poster)}"` : ""} src="${esc(v.file)}"></video>`;
   } else {
     player.innerHTML = `<div class="empty">${r.status === "running" || r.status === "queued" ? "Making your Short…" : "No video for this run."}</div>`;
   }

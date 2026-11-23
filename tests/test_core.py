@@ -198,3 +198,47 @@ def test_api_logs_filter(client, db):
     db.insert_log("INFO", "x", "fine", 2, "render")
     assert [l["message"] for l in client.get("/api/logs?level=ERROR").json()] == ["boom"]
     assert [l["message"] for l in client.get("/api/logs?run_id=2").json()] == ["fine"]
+
+
+# ----------------------------------------------------------- metadata + cleanup
+def test_description_layout_puts_link_and_hashtags_last():
+    from app.pipeline.runner import _compose_description
+    d = _compose_description({"description": "Hook.\n\nTrack: A | Artist: B", "hashtags": ["#Music", "#shorts", "#B"]}, "abc123")
+    assert d == "Hook.\n\nTrack: A | Artist: B\n\n🎧 Full track: https://youtu.be/abc123\n\n#shorts #Music #B"
+
+
+def test_metadata_rules_reject_caps_and_long_titles():
+    from app.pipeline.decisions import generate_metadata
+    from app.pipeline.claude_client import ClaudeError
+    import json
+    good = {"title_options": ["A fine hook – Track by Artist", "Second option here", "Third option here"],
+            "recommended_title": "A fine hook – Track by Artist", "description": "Hook.\n\nTrack: T | Artist: A",
+            "hashtags": ["#Shorts", "#A", "#B", "#C", "#D"], "strategy_explanation": "s"}
+
+    class Fake:
+        def __init__(self, replies): self.replies, self.n = replies, 0
+        def create(self, body):
+            r = self.replies[min(self.n, len(self.replies) - 1)]; self.n += 1
+            return {"choices": [{"message": {"content": json.dumps(r)}, "finish_reason": "stop"}], "usage": {}}
+
+    from app.pipeline.claude_client import ClaudeClient
+    shouting = good | {"recommended_title": "SHOUTING TITLE HERE", "title_options": ["SHOUTING TITLE HERE", "b", "c"]}
+    fake = Fake([shouting, good])
+    meta, _, usage = generate_metadata(ClaudeClient(client=fake), {})
+    assert meta.recommended_title == "A fine hook – Track by Artist" and usage["calls"] == 2  # repaired once
+    with pytest.raises(ClaudeError):
+        generate_metadata(ClaudeClient(client=Fake([good | {"description": "see https://x.com"}])), {})
+
+
+def test_cleanup_storage_keeps_only_the_kept_run(tmp_path, monkeypatch):
+    from app.pipeline import runner
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    out, work = settings.output_dir, settings.work_dir
+    (work / "run_1").mkdir(parents=True); (work / "run_2").mkdir(parents=True)
+    out.mkdir(parents=True, exist_ok=True)
+    for n in ("run_1_a.mp4", "run_1_a.jpg", "run_2_b.mp4", "run_2_b.jpg", "run_2_b.partial.mp4"):
+        (out / n).write_bytes(b"x" * 10)
+    (work / "run_1" / "source.mp4").write_bytes(b"x" * 100)
+    res = runner.cleanup_storage(2)
+    assert sorted(p.name for p in out.iterdir()) == ["run_2_b.jpg", "run_2_b.mp4"]
+    assert not list(work.glob("run_*")) and res["freed_bytes"] > 100

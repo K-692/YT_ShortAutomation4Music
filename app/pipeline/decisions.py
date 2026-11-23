@@ -137,11 +137,24 @@ def select_clip(claude: ClaudeClient, evidence: dict, frames: list[dict]) -> tup
 
 # ------------------------------------------------------------------- metadata
 def META_SYSTEM() -> str:
-    return f"""You write YouTube Shorts metadata for the music channel {settings.channel_url}
-(artist: {settings.effective_artist}). Produce 3–5 distinct title options (each ≤ 90 characters), pick a
-recommended_title that is exactly one of them, one description (≤ 1500 characters, include the artist/track
-credit and a pointer to the full track on the channel), 5–12 relevant hashtags (include #Shorts), and a short
-explanation of your metadata strategy. Only reference trends that appear in the supplied evidence.
+    return f"""You are a YouTube Shorts copywriter for the music channel {settings.channel_url} (artist: {settings.effective_artist}).
+Write polished, professional metadata for one Short cut from a full track.
+
+TITLES — give 3 to 5 distinct options and set recommended_title to exactly one of them.
+- 40–70 characters, never more than 70. Lead with the strongest hook, then the track name and artist.
+- Natural sentence case or Title Case. Never ALL CAPS, no clickbait, no "#Shorts" in the title, at most one emoji.
+- Describe what the viewer gets (a drop, a hook, a mood) without promising views or fame.
+
+DESCRIPTION — plain text, 3 short blocks separated by blank lines, 250–600 characters in total:
+1. One engaging hook sentence about the moment in the clip.
+2. Credit line: "Track: <track name> | Artist: <artist>" plus one sentence on the style or mood.
+3. A short call to action (listen to the full track, subscribe).
+Do NOT include URLs or hashtags in the description; the app adds the full-track link and hashtags itself.
+
+HASHTAGS — 5 to 8 total, each starting with '#', no spaces, no duplicates. #Shorts first, then the artist, the track,
+and 3–5 accurate genre or mood tags drawn from the supplied evidence. No spammy tags (#viral, #fyp, #trending).
+
+Also give a short strategy_explanation. Only reference trends that appear in the supplied evidence.
 Do not promise or predict performance. Do not invent lyrics; only quote caption text that is supplied.
 {NO_FABRICATION}"""
 
@@ -150,16 +163,20 @@ def generate_metadata(claude: ClaudeClient, evidence: dict) -> tuple[MetadataRes
     def validate(r: MetadataResult) -> None:
         if not 3 <= len(r.title_options) <= 5:
             raise ValueError("provide 3 to 5 title_options")
-        if any(len(t) > 100 or not t.strip() for t in r.title_options):
-            raise ValueError("every title must be 1-100 characters")
+        if any(len(t) > 70 or not t.strip() for t in r.title_options):
+            raise ValueError("every title must be 1-70 characters")
+        if len(r.recommended_title) > 5 and r.recommended_title.isupper():
+            raise ValueError("do not write the title in ALL CAPS")
         if r.recommended_title not in r.title_options:
             raise ValueError("recommended_title must exactly match one of title_options")
         if not r.description.strip() or len(r.description) > 5000:
             raise ValueError("description must be 1-5000 characters")
         if "<" in r.recommended_title or ">" in r.recommended_title:
             raise ValueError("titles may not contain < or > characters (YouTube rejects them)")
-        if not 3 <= len(r.hashtags) <= 15:
-            raise ValueError("provide 3 to 15 hashtags")
+        if not 3 <= len(r.hashtags) <= 9:
+            raise ValueError("provide 5 to 8 hashtags (#Shorts is added automatically if missing)")
+        if "http" in r.description or "#" in r.description:
+            raise ValueError("the description must not contain URLs or hashtags")
 
     content = [{"type": "text", "text": "Evidence (JSON):\n" + _j(evidence) + "\n\nGenerate the Short's metadata."}]
     return claude.ask_json(system=META_SYSTEM(), content=content, model_cls=MetadataResult, validate=validate)

@@ -116,7 +116,7 @@ class FakeGroq:
                 "reasoning": "High onset density and loudness.", "why_better_than_alternatives": "Others are quieter.",
                 "alternatives_considered": [{"start_seconds": 0, "end_seconds": 20, "why_not_chosen": "Intro"}],
                 "confidence": 0.7, "evidence_limitations": ["Did not hear the audio."]})
-        if "Shorts metadata" in system:
+        if "YouTube Shorts copywriter" in system:
             return self._reply({
                 "title_options": ["Title A", "Title B", "Title C"], "recommended_title": "Title B",
                 "description": "Full track on the channel.", "hashtags": ["music", "#testartist", "#remix"],

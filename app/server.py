@@ -63,6 +63,12 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
         n = db.mark_interrupted_runs()
         if n:
             log.warning("Marked %d interrupted run(s) from a previous session as failed", n)
+        try:  # free disk space from earlier sessions; keep only the newest Short
+            from .pipeline.runner import cleanup_storage
+            newest = next((r["id"] for r in db.list_runs(50) if r.get("output_path") and Path(r["output_path"]).exists()), None)
+            cleanup_storage(newest)
+        except Exception as e:  # never block startup
+            log.warning("Storage cleanup skipped: %s", e)
         if start_scheduler:
             manager.start()
         log.info("Dashboard ready at http://%s:%d (dry_run=%s, scheduler %s, secrets in %s)", settings.host,
