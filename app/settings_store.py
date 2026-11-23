@@ -56,8 +56,8 @@ FIELDS: list[Field] = [
 
     Field("groq_api_key", "Groq API key", "ai", "secret", "From console.groq.com → API Keys.", required=True),
     Field("groq_model", "Model", "ai", help="Groq model ID. Text-only: still frames are not sent to it.", placeholder="openai/gpt-oss-120b"),
-    Field("claude_effort", "Reasoning effort", "ai", "select", options=["low", "medium", "high"]),
-    Field("claude_max_frames", "Frames sent for clip choice", "ai", "int", min=0, max=20),
+    Field("llm_effort", "Reasoning effort", "ai", "select", options=["low", "medium", "high"]),
+    Field("llm_max_frames", "Frames sent for clip choice", "ai", "int", min=0, max=20),
 
     Field("youtube_api_key", "YouTube Data API key (optional)", "youtube", "secret",
           "Used for public data (trends, video stats). If empty, the OAuth connection is used."),

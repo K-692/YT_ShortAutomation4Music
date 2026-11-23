@@ -38,7 +38,7 @@ def isolated_settings(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "youtube_api_key", "")
     monkeypatch.setattr(settings, "channel_id", "")
     monkeypatch.setattr(settings, "notifications_enabled", False)
-    monkeypatch.setattr(settings, "claude_max_frames", 3)
+    monkeypatch.setattr(settings, "llm_max_frames", 3)
     monkeypatch.setattr(settings, "render_preset", "ultrafast")
     settings.ensure_dirs()
     yield
@@ -73,7 +73,7 @@ Second lyric line
 """
 
 
-# ---------------------------------------------------------------- fake Claude
+# ---------------------------------------------------------------- fake model
 class FakeGroq:
     """Stands in for the Groq transport: receives the chat body and returns canned decisions."""
 
@@ -169,10 +169,10 @@ def make_listing(n=3, durations=None):
 
 @pytest.fixture
 def make_runner(db, synthetic_video):
-    def factory(claude=None, youtube=None, listing=None, fail_downloads=(), with_captions=True):
-        from app.pipeline.claude_client import ClaudeClient
+    def factory(llm=None, youtube=None, listing=None, fail_downloads=(), with_captions=True):
+        from app.pipeline.llm_client import LLMClient
 
-        fake_claude = claude or FakeGroq()
+        fake_llm = llm or FakeGroq()
         fake_yt = youtube or FakeYouTube()
         downloads: list[str] = []
         notifications: list[tuple] = []
@@ -191,7 +191,7 @@ def make_runner(db, synthetic_video):
                     "title": f"Song for {video_id}", "duration": 70, "channel_id": CHANNEL_ID, "description": "desc",
                     "track": None, "artist": None, "captions": caps, "chapters": [], "downloaded_at": "now"}
 
-        deps = Deps(claude=ClaudeClient(client=fake_claude), youtube_factory=lambda: fake_yt,
+        deps = Deps(llm=LLMClient(client=fake_llm), youtube_factory=lambda: fake_yt,
                     list_channel_videos=lambda url, scan_limit=150: listing or make_listing(),
                     video_metadata=lambda vid: {"description": "d", "upload_date": "2025-01-01", "channel_id": CHANNEL_ID,
                                                 "tags": ["music"], "view_count": 5},
@@ -200,6 +200,6 @@ def make_runner(db, synthetic_video):
         runner = PipelineRunner(db, EventBus(), deps)
         from app.settings_store import SettingsStore
         runner.store = SettingsStore(db)
-        return SimpleNamespace(runner=runner, claude=fake_claude, yt=fake_yt, downloads=downloads,
+        return SimpleNamespace(runner=runner, llm=fake_llm, yt=fake_yt, downloads=downloads,
                                notifications=notifications)
     return factory

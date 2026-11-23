@@ -74,7 +74,7 @@ def test_unconfigured_run_is_skipped(db, make_runner, monkeypatch):
     rid = db.create_run("manual", True)
     assert ctx.runner.execute(rid) == "skipped"
     assert "Setup required" in db.get_run(rid)["skip_reason"]
-    assert ctx.claude.calls == [] and ctx.downloads == []
+    assert ctx.llm.calls == [] and ctx.downloads == []
 
 
 def test_discovery_resolves_channel_identity(db, make_runner):

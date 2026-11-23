@@ -1,6 +1,6 @@
-"""Structured-output contracts for every Claude decision.
+"""Structured-output contracts for every the model decision.
 
-Each Claude call is constrained with a JSON schema (structured outputs) and the
+Each the model call is constrained with a JSON schema (structured outputs) and the
 reply is validated again with Pydantic plus business rules before the
 pipeline is allowed to act on it.
 """

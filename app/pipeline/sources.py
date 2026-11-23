@@ -1,7 +1,7 @@
 """Source discovery (metadata only) and authorized downloading with yt-dlp.
 
 Discovery never downloads media. Downloading happens only for the single video
-Claude selected, and only after verifying it belongs to the configured channel.
+The model selected, and only after verifying it belongs to the configured channel.
 """
 from __future__ import annotations
 

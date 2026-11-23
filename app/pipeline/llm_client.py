@@ -1,7 +1,7 @@
 """LLM client for validated JSON decisions.
 
 Provider: Groq's OpenAI-compatible Chat Completions API (default model openai/gpt-oss-120b).
-The model is text-only, so still frames are not sent; the prompt says so and Claude must
+The model is text-only, so still frames are not sent; the prompt says so and the model must
 list that as an evidence limitation.
 """
 from __future__ import annotations
@@ -20,11 +20,11 @@ from pydantic import BaseModel, ValidationError
 from ..config import settings
 from .schemas import strict_schema
 
-log = logging.getLogger("claude")
+log = logging.getLogger("llm")
 T = TypeVar("T", bound=BaseModel)
 
 
-class ClaudeError(RuntimeError):
+class LLMError(RuntimeError):
     pass
 
 
@@ -84,7 +84,7 @@ class GroqTransport:
                 r = self._http.post("/chat/completions", json=body)
             except httpx.TransportError as e:
                 if attempt >= self._max_retries:
-                    raise ClaudeError(f"Network error reaching Groq: {e}") from e
+                    raise LLMError(f"Network error reaching Groq: {e}") from e
                 time.sleep(min(2 ** attempt, 30))
                 continue
             if r.status_code == 200:
@@ -97,7 +97,7 @@ class GroqTransport:
                 time.sleep(min(wait or 2 ** attempt, 60))
                 continue
             raise GroqAPIError(r.status_code, _error_text(r))
-        raise ClaudeError("Groq request failed after retries")
+        raise LLMError("Groq request failed after retries")
 
 
 def _error_text(r: httpx.Response) -> str:
@@ -107,7 +107,7 @@ def _error_text(r: httpx.Response) -> str:
         return r.text[:300]
 
 
-class ClaudeClient:
+class LLMClient:
     def __init__(self, client: Any | None = None):
         self._client = client
         self._owned = False
@@ -120,7 +120,7 @@ class ClaudeClient:
             self._client = None  # key changed in Setup
         if self._client is None:
             if not settings.groq_api_key:
-                raise ClaudeError("The Groq API key is not set (Setup → AI model)")
+                raise LLMError("The Groq API key is not set (Setup → AI model)")
             self._owned, self._key = True, settings.groq_api_key
             self._client = GroqTransport(settings.groq_api_key, settings.groq_base_url)
         return self._client
@@ -137,14 +137,15 @@ class ClaudeClient:
         usage_total = {"input_tokens": 0, "output_tokens": 0, "calls": 0}
         last_err: Exception | None = None
 
-        for attempt in range(max_repairs + 1):
+        structured = self._structured_supported  # may drop to False for this call only
+        for attempt in range(max_repairs + 2):  # +1 spare for the switch to prompt-enforced JSON
             sys_prompt = system
             body: dict = {
                 "model": settings.groq_model,
-                "max_completion_tokens": settings.claude_max_tokens,
-                "reasoning_effort": settings.claude_effort,
+                "max_completion_tokens": settings.llm_max_tokens,
+                "reasoning_effort": settings.llm_effort,
             }
-            if self._structured_supported:
+            if structured:
                 body["response_format"] = {"type": "json_schema",
                                            "json_schema": {"name": "decision", "schema": schema, "strict": True}}
             else:
@@ -154,12 +155,18 @@ class ClaudeClient:
             try:
                 resp = self.client.create(body)
             except GroqAPIError as e:
-                if self._structured_supported and e.status == 400 and any(
+                if structured and e.status == 400 and any(
                         k in e.message for k in ("json_schema", "response_format", "schema")):
                     log.warning("Structured output rejected by API (%s); falling back to prompt-enforced JSON", e)
-                    self._structured_supported = False
+                    self._structured_supported = structured = False
                     continue
-                raise ClaudeError(f"Model request rejected: {e}") from e
+                if structured and e.status == 400 and "validate JSON" in e.message:
+                    # The model's strict-schema output was malformed or cut off. Retry this call with the
+                    # schema in the prompt and our own validation + repair loop instead of failing the run.
+                    log.warning("Model returned JSON that failed strict validation; retrying with prompt-enforced JSON")
+                    structured = False
+                    continue
+                raise LLMError(f"Model request rejected: {e}") from e
 
             usage_total["calls"] += 1
             usage = resp.get("usage") or {}
@@ -168,7 +175,7 @@ class ClaudeClient:
             choice = (resp.get("choices") or [{}])[0]
             text = (choice.get("message") or {}).get("content") or ""
             if choice.get("finish_reason") == "content_filter":
-                raise ClaudeError("The model declined to answer this request")
+                raise LLMError("The model declined to answer this request")
             try:
                 raw = _extract_json(text)
                 parsed = model_cls.model_validate(raw)
@@ -183,4 +190,4 @@ class ClaudeClient:
                     {"role": "user", "content": f"Your JSON failed validation: {str(e)[:1500]}\n"
                                                 "Return a corrected JSON object that satisfies every rule."},
                 ]
-        raise ClaudeError(f"Model response invalid after {max_repairs + 1} attempts: {last_err}")
+        raise LLMError(f"Model response invalid after {max_repairs + 1} repair attempts: {last_err}")

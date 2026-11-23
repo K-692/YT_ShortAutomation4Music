@@ -209,7 +209,7 @@ def test_description_layout_puts_link_and_hashtags_last():
 
 def test_metadata_rules_reject_caps_and_long_titles():
     from app.pipeline.decisions import generate_metadata
-    from app.pipeline.claude_client import ClaudeError
+    from app.pipeline.llm_client import LLMError
     import json
     good = {"title_options": ["A fine hook – Track by Artist", "Second option here", "Third option here"],
             "recommended_title": "A fine hook – Track by Artist", "description": "Hook.\n\nTrack: T | Artist: A",
@@ -221,13 +221,13 @@ def test_metadata_rules_reject_caps_and_long_titles():
             r = self.replies[min(self.n, len(self.replies) - 1)]; self.n += 1
             return {"choices": [{"message": {"content": json.dumps(r)}, "finish_reason": "stop"}], "usage": {}}
 
-    from app.pipeline.claude_client import ClaudeClient
+    from app.pipeline.llm_client import LLMClient
     shouting = good | {"recommended_title": "SHOUTING TITLE HERE", "title_options": ["SHOUTING TITLE HERE", "b", "c"]}
     fake = Fake([shouting, good])
-    meta, _, usage = generate_metadata(ClaudeClient(client=fake), {})
+    meta, _, usage = generate_metadata(LLMClient(client=fake), {})
     assert meta.recommended_title == "A fine hook – Track by Artist" and usage["calls"] == 2  # repaired once
-    with pytest.raises(ClaudeError):
-        generate_metadata(ClaudeClient(client=Fake([good | {"description": "see https://x.com"}])), {})
+    with pytest.raises(LLMError):
+        generate_metadata(LLMClient(client=Fake([good | {"description": "see https://x.com"}])), {})
 
 
 def test_cleanup_storage_keeps_only_the_kept_run(tmp_path, monkeypatch):
@@ -242,3 +242,23 @@ def test_cleanup_storage_keeps_only_the_kept_run(tmp_path, monkeypatch):
     res = runner.cleanup_storage(2)
     assert sorted(p.name for p in out.iterdir()) == ["run_2_b.jpg", "run_2_b.mp4"]
     assert not list(work.glob("run_*")) and res["freed_bytes"] > 100
+
+
+def test_strict_json_failure_falls_back_instead_of_failing_the_run():
+    import json
+    from app.pipeline.llm_client import GroqAPIError, LLMClient
+    from app.pipeline.schemas import NextCandidate
+
+    class Flaky:
+        def __init__(self): self.bodies = []
+        def create(self, body):
+            self.bodies.append(body)
+            if "response_format" in body:
+                raise GroqAPIError(400, "Failed to validate JSON. Please adjust your prompt. See 'failed_generation' for more details.")
+            ok = {"selected_video_id": "v1", "explanation": "e"}
+            return {"choices": [{"message": {"content": json.dumps(ok)}, "finish_reason": "stop"}], "usage": {}}
+
+    fake = Flaky()
+    res, _, usage = LLMClient(client=fake).ask_json(system="s", content=[{"type": "text", "text": "x"}], model_cls=NextCandidate)
+    assert res.selected_video_id == "v1" and len(fake.bodies) == 2 and "response_format" not in fake.bodies[1]
+    assert "JSON schema" in fake.bodies[1]["messages"][0]["content"]

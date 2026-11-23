@@ -1,4 +1,4 @@
-"""Local media analysis that produces *evidence* for Claude's clip decision.
+"""Local media analysis that produces *evidence* for the model's clip decision.
 
 Nothing here chooses the clip. It measures loudness (RMS), onset activity,
 beats/tempo, spectral brightness, structural transitions and repetition
@@ -109,7 +109,7 @@ def analyze_audio(wav: Path, bin_seconds: float = 5.0) -> dict:
     transitions = [{"time": bins[i]["start"], "novelty": bins[i]["transition_novelty"]}
                    for i in range(1, len(bins)) if novelty[i] >= 0.55]
 
-    # Heuristic windows are *hints only*; Claude makes the decision.
+    # Heuristic windows are *hints only*; the model makes the decision.
     hints = []
     for length in (20, 30, 40):
         nb = max(1, int(length / bin_seconds))

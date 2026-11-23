@@ -1,9 +1,9 @@
 """Pipeline orchestration: every stage is persisted and streamed live.
 
-Order of operations (Claude decides, Python gathers evidence and executes):
-discovery → analytics → trends → Claude source selection → yt-dlp download
-(→ ask Claude for the next pick on failure) → audio/video analysis →
-Claude clip selection → FFmpeg render + ffprobe validation → Claude metadata →
+Order of operations (The model decides, Python gathers evidence and executes):
+discovery → analytics → trends → Source selection → yt-dlp download
+(→ ask the model for the next pick on failure) → audio/video analysis →
+Clip selection → FFmpeg render + ffprobe validation → the model metadata →
 private upload → privacy verification.
 """
 from __future__ import annotations
@@ -23,7 +23,7 @@ from ..events import EventBus
 from ..logging_setup import current_run, current_stage
 from ..system import notify
 from . import analysis, decisions, render, sources
-from .claude_client import ClaudeClient, ClaudeError
+from .llm_client import LLMClient, LLMError
 from .youtube_api import YouTubeAuthError, YouTubeService
 
 log = logging.getLogger("pipeline")
@@ -32,12 +32,12 @@ STAGES: list[tuple[str, str]] = [
     ("discovery", "Candidate discovery"),
     ("analytics", "Analytics collection"),
     ("trends", "Trend collection"),
-    ("source_selection", "Claude source selection"),
+    ("source_selection", "Source selection"),
     ("download", "yt-dlp download"),
     ("analysis", "Audio/video analysis"),
-    ("clip_selection", "Claude clip selection"),
+    ("clip_selection", "Clip selection"),
     ("render", "FFmpeg rendering & validation"),
-    ("metadata", "Claude metadata generation"),
+    ("metadata", "Metadata generation"),
     ("upload", "YouTube upload"),
     ("privacy", "Privacy verification"),
 ]
@@ -64,7 +64,7 @@ class StageFailed(Exception):
 @dataclass
 class Deps:
     """Injectable integrations (replaced with mocks in tests)."""
-    claude: ClaudeClient = field(default_factory=ClaudeClient)
+    llm: LLMClient = field(default_factory=LLMClient)
     youtube_factory: Callable[[], YouTubeService] = YouTubeService
     list_channel_videos: Callable = sources.list_channel_videos
     video_metadata: Callable = sources.video_metadata
@@ -177,7 +177,7 @@ class PipelineRunner:
         except Exception as e:  # noqa: BLE001 - every failure is recorded
             msg = f"{type(e).__name__}: {e}"
             self.db.update_run(run_id, status="failed", error=msg[:4000], finished_at=_now())
-            if isinstance(e, (ClaudeError, YouTubeAuthError, StageFailed)):
+            if isinstance(e, (LLMError, YouTubeAuthError, StageFailed)):
                 log.error("Run #%d failed: %s", run_id, msg)
             else:
                 log.exception("Run #%d failed", run_id)
@@ -210,7 +210,7 @@ class PipelineRunner:
         return prev
 
     def _from_upload(self, run_id: int, prev: dict, dry_run: bool) -> None:
-        log.info("Resuming from run #%d: reusing its validated render and Claude decisions", prev["id"])
+        log.info("Resuming from run #%d: reusing its validated render and the model decisions", prev["id"])
         self.db.update_run(run_id, source_video_id=prev["source_video_id"], track_title=prev["track_title"],
                            source_thumbnail=prev["source_thumbnail"], clip_start=prev["clip_start"],
                            clip_end=prev["clip_end"], output_path=prev["output_path"], video_info=prev["video_info"],
@@ -331,18 +331,18 @@ class PipelineRunner:
                     st.skip(f"Trend request failed: {str(e)[:300]}")
                     limitations.append("Trend request failed — not used as evidence.")
 
-        # 4. Claude source selection
+        # 4. Source selection
         candidates = self.db.list_candidates(run_id)
         evidence = self._source_evidence(candidates, analytics, trends, limitations)
         with self.stage(run_id, "source_selection") as st:
-            sel, raw, usage = decisions.select_source(self.deps.claude, evidence)
+            sel, raw, usage = decisions.select_source(self.deps.llm, evidence)
             self.db.rank_candidates(run_id, [r.model_dump() for r in sel.ranking])
             self.db.save_decision(run_id, "source_selection", settings.groq_model, evidence, raw, usage)
             st.details.update({"selected_video_id": sel.selected_video_id, "selection_score": sel.selection_score,
                                "candidates_ranked": len(sel.ranking), "tokens": usage})
             self.bus.publish("decision", run_id=run_id, kind="source_selection")
 
-        # 5. Download (only the selected video); ask Claude for the next pick on failure.
+        # 5. Download (only the selected video); ask the model for the next pick on failure.
         failures: list[dict] = []
         selected_id = sel.selected_video_id
         dl: dict | None = None
@@ -362,7 +362,7 @@ class PipelineRunner:
                     failures.append({"video_id": selected_id, "error": str(e)[:300]})
                     if attempt == settings.max_download_attempts:
                         break
-                    nxt, nraw, nusage = decisions.select_next_source(self.deps.claude, evidence, raw, failures)
+                    nxt, nraw, nusage = decisions.select_next_source(self.deps.llm, evidence, raw, failures)
                     self.db.save_decision(run_id, "source_reselection", settings.groq_model,
                                           {"failures": failures}, nraw, nusage)
                     self.bus.publish("decision", run_id=run_id, kind="source_reselection")
@@ -386,7 +386,7 @@ class PipelineRunner:
             audio = analysis.analyze_audio(wav)
             audio.pop("_series", None)
             cues, cap_meta = analysis.pick_captions(dl.get("captions") or [])
-            frames = analysis.extract_frames(source_path, analysis.frame_times(audio["duration"], settings.claude_max_frames,
+            frames = analysis.extract_frames(source_path, analysis.frame_times(audio["duration"], settings.llm_max_frames,
                                                                                audio["transitions"]), work / "frames")
             probe = analysis.ffprobe(source_path)
             v = next((s for s in probe["streams"] if s.get("codec_type") == "video"), {})
@@ -398,12 +398,12 @@ class PipelineRunner:
                 limitations.append("No captions/lyrics were available for this video; none were invented and no lyrics are shown.")
             elif cap_meta and cap_meta["kind"] == "auto-generated":
                 limitations.append("Captions are YouTube auto-generated and may contain transcription errors.")
-        limitations.insert(0, "Claude did not listen to the audio or watch the full video. It received numeric audio "
+        limitations.insert(0, "The model did not listen to the audio or watch the full video. It received numeric audio "
                               f"features, {len(frames)} still frames, metadata"
                               + (", and captions." if cues else " (no captions)."))
         self.db.update_run(run_id, evidence_limitations=limitations)
 
-        # 7. Claude clip selection
+        # 7. Clip selection
         clip_evidence = {
             "track": {"title": dl.get("title"), "artist": dl.get("artist") or settings.effective_artist,
                       "description": (dl.get("description") or "")[:1500], "chapters": dl.get("chapters")},
@@ -415,7 +415,7 @@ class PipelineRunner:
             "limitations": limitations,
         }
         with self.stage(run_id, "clip_selection") as st:
-            clip, craw, cusage = decisions.select_clip(self.deps.claude, clip_evidence, frames)
+            clip, craw, cusage = decisions.select_clip(self.deps.llm, clip_evidence, frames)
             stored_evidence = {**clip_evidence, "frames": [{"time": f["time"], "file": _media_rel(f["path"])} for f in frames]}
             self.db.save_decision(run_id, "clip_selection", settings.groq_model, stored_evidence, craw, cusage)
             start, end = round(clip.start_seconds, 3), round(clip.end_seconds, 3)
@@ -454,7 +454,7 @@ class PipelineRunner:
                             "name": settings.channel_title},
                 "limitations": limitations,
             }
-            meta, mraw, musage = decisions.generate_metadata(self.deps.claude, meta_evidence)
+            meta, mraw, musage = decisions.generate_metadata(self.deps.llm, meta_evidence)
             hashtags = meta.hashtags if any(h.lower() == "#shorts" for h in meta.hashtags) else meta.hashtags + ["#Shorts"]
             metadata = meta.model_dump() | {"hashtags": hashtags}
             self.db.save_decision(run_id, "metadata", settings.groq_model, meta_evidence, mraw, musage)

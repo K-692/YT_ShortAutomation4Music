@@ -10,18 +10,18 @@ and posts them:
 * which 15–40 s section to cut
 * the title, description and hashtags
 
-A local dashboard shows every stage and every Claude decision as it happens.
+A local dashboard shows every stage and every the model decision as it happens.
 
 You don't have to hardcode or edit anything. You enter your channel, keys and preferences once in the dashboard's
 **Setup** page. They're saved permanently and reused every time the app starts.
 
 ```
 yt-dlp metadata ─┐
-YouTube Analytics┼─► Claude ranks & picks source ─► yt-dlp downloads ONLY that video
-YouTube trends ──┘          ▲  (if the download fails, Claude picks the next one)
+YouTube Analytics┼─► the model ranks & picks source ─► yt-dlp downloads ONLY that video
+YouTube trends ──┘          ▲  (if the download fails, the model picks the next one)
                             │
-librosa + ffprobe evidence ─┴─► Claude picks start/end ─► FFmpeg 1080×1920 render ─► ffprobe validation
-   ─► Claude metadata ─► private YouTube upload ─► privacy check
+librosa + ffprobe evidence ─┴─► the model picks start/end ─► FFmpeg 1080×1920 render ─► ffprobe validation
+   ─► the model metadata ─► private YouTube upload ─► privacy check
 ```
 
 ## Quick start
@@ -83,10 +83,10 @@ for eligibility only:
 * not in your exclude list
 
 It then collects analytics (`channel==MINE`, the last 365 days) and music trends (`chart=mostPopular`, music
-category, in your regions). Claude ranks every candidate from 0 to 100 and picks one. **Only that video is
-downloaded.** If the download fails, Claude chooses the next one.
+category, in your regions). The model ranks every candidate from 0 to 100 and picks one. **Only that video is
+downloaded.** If the download fails, the model chooses the next one.
 
-**Clip selection (model).** Claude can't hear audio or watch the full video, and the dashboard says so.
+**Clip selection (model).** the model can't hear audio or watch the full video, and the dashboard says so.
 Instead it gets:
 * 5 s bins of loudness, onsets, beats, brightness, transitions and repetition (how chorus-like a section is)
 * tempo and beat times

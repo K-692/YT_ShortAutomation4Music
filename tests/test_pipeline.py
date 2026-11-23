@@ -1,4 +1,4 @@
-"""End-to-end pipeline tests with mocked Claude / YouTube / yt-dlp."""
+"""End-to-end pipeline tests with mocked the model / YouTube / yt-dlp."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -23,9 +23,9 @@ def test_dry_run_end_to_end(db, make_runner):
     assert st["upload"] == "skipped" and st["privacy"] == "skipped"
     assert st["analytics"] == "skipped" and st["trends"] == "skipped"  # no credentials → honest skip
     assert ctx.yt.uploads == []  # dry-run never uploads
-    assert ctx.downloads == ["vid00000000"]  # only Claude's pick was downloaded
+    assert ctx.downloads == ["vid00000000"]  # only the model's pick was downloaded
 
-    # Claude's decision drove the trim exactly
+    # The model's decision drove the trim exactly
     assert (run["clip_start"], run["clip_end"]) == (18.0, 42.0)
     out = Path(run["output_path"])
     check = validate_output(out, 24.0)
@@ -39,19 +39,19 @@ def test_dry_run_end_to_end(db, make_runner):
     cands = db.list_candidates(run_id)
     assert [c["rank"] for c in cands] == [1, 2, 3] and cands[0]["selected"] == 1
 
-    # Every Claude call used the configured model, medium effort and a JSON schema
-    for call in ctx.claude.calls:
-        assert call["reasoning_effort"] == settings.claude_effort
+    # Every the model call used the configured model, medium effort and a JSON schema
+    for call in ctx.llm.calls:
+        assert call["reasoning_effort"] == settings.llm_effort
         assert call["response_format"]["type"] == "json_schema"
     # Clip selection is text-only: frames are not sent, and the prompt says so
-    clip_call = next(c for c in ctx.claude.calls if "expert music editor" in c["messages"][0]["content"])
+    clip_call = next(c for c in ctx.llm.calls if "expert music editor" in c["messages"][0]["content"])
     assert "still frame(s) were NOT attached" in clip_call["messages"][1]["content"]
     assert all(isinstance(m["content"], str) for m in clip_call["messages"])
     # Large intermediates are cleaned after success
     assert not (Path(run["output_path"]).parent.parent / "work" / f"run_{run_id}" / "source.mp4").exists()
 
 
-def test_download_failure_asks_claude_for_next(db, make_runner):
+def test_download_failure_asks_model_for_next(db, make_runner):
     ctx = make_runner(fail_downloads=("vid00000000",))
     run_id = db.create_run("manual", dry_run=True)
     assert ctx.runner.execute(run_id) == "succeeded"
@@ -63,11 +63,11 @@ def test_download_failure_asks_claude_for_next(db, make_runner):
     assert statuses["vid00000000"].startswith("failed")
 
 
-def test_invalid_clip_is_repaired_by_claude(db, make_runner):
-    ctx = make_runner(claude=FakeGroq(bad_first_clip=True))
+def test_invalid_clip_is_repaired_by_model(db, make_runner):
+    ctx = make_runner(llm=FakeGroq(bad_first_clip=True))
     run_id = db.create_run("manual", dry_run=True)
     assert ctx.runner.execute(run_id) == "succeeded"
-    clip_calls = [c for c in ctx.claude.calls if "expert music editor" in c["messages"][0]["content"]]
+    clip_calls = [c for c in ctx.llm.calls if "expert music editor" in c["messages"][0]["content"]]
     assert len(clip_calls) == 2
     assert "failed validation" in clip_calls[1]["messages"][-1]["content"]
     run = db.get_run(run_id)
@@ -121,7 +121,7 @@ def test_no_eligible_tracks_skips_slot(db, make_runner):
     assert ctx.runner.execute(run_id) == "skipped"
     run = db.get_run(run_id)
     assert "No eligible" in run["skip_reason"]
-    assert ctx.downloads == [] and ctx.claude.calls == []
+    assert ctx.downloads == [] and ctx.llm.calls == []
     assert ctx.notifications  # needs intervention
 
 
@@ -141,11 +141,11 @@ def test_failure_is_recorded_and_retry_resumes_from_upload(db, make_runner):
     assert ctx.runner.execute(r1) == "failed"
     assert "connection reset" in db.get_run(r1)["error"]
     assert ctx.notifications
-    n_claude = len(ctx.claude.calls)
+    n_llm = len(ctx.llm.calls)
 
     r2 = db.create_run("retry", dry_run=False, retry_of=r1)
     assert ctx.runner.execute(r2) == "succeeded"
-    assert len(ctx.claude.calls) == n_claude  # reused decisions; no new Claude calls
+    assert len(ctx.llm.calls) == n_llm  # reused decisions; no new the model calls
     assert ctx.downloads == ["vid00000000"]   # no re-download
     assert db.upload_for_run(r2)["status"] == "success"
 

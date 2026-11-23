@@ -1,6 +1,6 @@
-"""Claude decision prompts + business-rule validation.
+"""The model decision prompts + business-rule validation.
 
-Claude makes the decisions; Python only supplies evidence and enforces hard
+The model makes the decisions; Python only supplies evidence and enforces hard
 constraints (IDs must exist, timestamps 15–40 s inside the track, etc.).
 """
 from __future__ import annotations
@@ -9,7 +9,7 @@ import json
 from typing import Any
 
 from ..config import settings
-from .claude_client import ClaudeClient, image_block
+from .llm_client import LLMClient, image_block
 from .schemas import ClipSelection, MetadataResult, NextCandidate, SourceSelection
 
 NO_FABRICATION = (
@@ -32,7 +32,7 @@ Rank every candidate you were given (rank 1 = best). Scores are 0–100. Your se
 {NO_FABRICATION}"""
 
 
-def select_source(claude: ClaudeClient, evidence: dict) -> tuple[SourceSelection, dict, dict]:
+def select_source(llm: LLMClient, evidence: dict) -> tuple[SourceSelection, dict, dict]:
     ids = {c["video_id"] for c in evidence["candidates"]}
 
     def validate(r: SourceSelection) -> None:
@@ -54,10 +54,10 @@ def select_source(claude: ClaudeClient, evidence: dict) -> tuple[SourceSelection
 
     content = [{"type": "text", "text": "Evidence (JSON):\n" + _j(evidence) +
                 "\n\nRank the candidates and select the best source video for today's Short."}]
-    return claude.ask_json(system=SOURCE_SYSTEM(), content=content, model_cls=SourceSelection, validate=validate)
+    return llm.ask_json(system=SOURCE_SYSTEM(), content=content, model_cls=SourceSelection, validate=validate)
 
 
-def select_next_source(claude: ClaudeClient, evidence: dict, previous: dict, failures: list[dict]) -> tuple[NextCandidate, dict, dict]:
+def select_next_source(llm: LLMClient, evidence: dict, previous: dict, failures: list[dict]) -> tuple[NextCandidate, dict, dict]:
     failed = {f["video_id"] for f in failures}
     remaining = [c for c in evidence["candidates"] if c["video_id"] not in failed]
     ids = {c["video_id"] for c in remaining}
@@ -73,7 +73,7 @@ def select_next_source(claude: ClaudeClient, evidence: dict, previous: dict, fai
                 "\n\nThese selections could not be downloaded:\n" + _j(failures) +
                 "\n\nRemaining eligible candidate IDs: " + _j(sorted(ids)) +
                 "\n\nSelect the next-best remaining candidate and explain briefly."}]
-    return claude.ask_json(system=SOURCE_SYSTEM(), content=content, model_cls=NextCandidate, validate=validate)
+    return llm.ask_json(system=SOURCE_SYSTEM(), content=content, model_cls=NextCandidate, validate=validate)
 
 
 # ----------------------------------------------------------------------- clip
@@ -111,7 +111,7 @@ def _compact_for_prompt(evidence: dict) -> dict:
     return {**evidence, "track": track, "audio": audio, "captions": {**evidence["captions"], "cues": cues}}
 
 
-def select_clip(claude: ClaudeClient, evidence: dict, frames: list[dict]) -> tuple[ClipSelection, dict, dict]:
+def select_clip(llm: LLMClient, evidence: dict, frames: list[dict]) -> tuple[ClipSelection, dict, dict]:
     duration = float(evidence["audio"]["duration"])
     evidence = _compact_for_prompt(evidence)
     lo, hi = settings.clip_min_seconds, settings.clip_max_seconds
@@ -132,7 +132,7 @@ def select_clip(claude: ClaudeClient, evidence: dict, frames: list[dict]) -> tup
         content.append({"type": "text", "text": f"Still frame at {f['time']:.1f}s:"})
         content.append(image_block(f["path"]))
     content.append({"type": "text", "text": f"Choose the best {lo}–{hi} second section. Track duration: {duration:.2f}s."})
-    return claude.ask_json(system=CLIP_SYSTEM(), content=content, model_cls=ClipSelection, validate=validate)
+    return llm.ask_json(system=CLIP_SYSTEM(), content=content, model_cls=ClipSelection, validate=validate)
 
 
 # ------------------------------------------------------------------- metadata
@@ -159,7 +159,7 @@ Do not promise or predict performance. Do not invent lyrics; only quote caption 
 {NO_FABRICATION}"""
 
 
-def generate_metadata(claude: ClaudeClient, evidence: dict) -> tuple[MetadataResult, dict, dict]:
+def generate_metadata(llm: LLMClient, evidence: dict) -> tuple[MetadataResult, dict, dict]:
     def validate(r: MetadataResult) -> None:
         if not 3 <= len(r.title_options) <= 5:
             raise ValueError("provide 3 to 5 title_options")
@@ -179,4 +179,4 @@ def generate_metadata(claude: ClaudeClient, evidence: dict) -> tuple[MetadataRes
             raise ValueError("the description must not contain URLs or hashtags")
 
     content = [{"type": "text", "text": "Evidence (JSON):\n" + _j(evidence) + "\n\nGenerate the Short's metadata."}]
-    return claude.ask_json(system=META_SYSTEM(), content=content, model_cls=MetadataResult, validate=validate)
+    return llm.ask_json(system=META_SYSTEM(), content=content, model_cls=MetadataResult, validate=validate)

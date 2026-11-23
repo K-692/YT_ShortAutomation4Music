@@ -135,7 +135,7 @@ class Manager:
     # ------------------------------------------------------------- scheduler
     async def tick(self, now: datetime | None = None) -> None:
         if not settings.is_configured:
-            return  # nothing to schedule until Setup has a channel and a Claude key
+            return  # nothing to schedule until Setup has a channel and a the model key
         now = now or datetime.now(self.tz)
         grace = timedelta(minutes=settings.slot_grace_minutes)
         due, missed = evaluate_slots(now, self.tz, grace, self.db.run_exists_for_slot)

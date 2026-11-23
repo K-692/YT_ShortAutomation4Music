@@ -50,9 +50,9 @@ class Settings:
     # Explicit so a stray GROQ_API_BASE_URL in the shell environment is never picked up.
     groq_base_url: str = field(default_factory=lambda: _str("GROQ_API_BASE_URL", "https://api.groq.com/openai/v1"))
     groq_model: str = field(default_factory=lambda: _str("GROQ_MODEL", "openai/gpt-oss-120b"))
-    claude_effort: str = field(default_factory=lambda: _str("CLAUDE_EFFORT", "medium"))
-    claude_max_tokens: int = field(default_factory=lambda: _int("CLAUDE_MAX_TOKENS", 8000))
-    claude_max_frames: int = field(default_factory=lambda: _int("CLAUDE_MAX_FRAMES", 8))
+    llm_effort: str = field(default_factory=lambda: _str("LLM_EFFORT", "medium"))
+    llm_max_tokens: int = field(default_factory=lambda: _int("LLM_MAX_TOKENS", 8000))
+    llm_max_frames: int = field(default_factory=lambda: _int("LLM_MAX_FRAMES", 8))
 
     # --- YouTube / Google -------------------------------------------------------
     channel_url: str = field(default_factory=lambda: _str("YOUTUBE_CHANNEL_URL"))
@@ -124,7 +124,7 @@ class Settings:
     # --------------------------------------------------------- derived values
     @property
     def is_configured(self) -> bool:
-        """Minimum needed to run the pipeline: a channel and a Claude key."""
+        """Minimum needed to run the pipeline: a channel and a the model key."""
         return bool(self.channel_url and self.groq_api_key)
 
     @property
@@ -147,7 +147,7 @@ class Settings:
         return {
             "groq_configured": bool(self.groq_api_key),
             "groq_model": self.groq_model,
-            "claude_effort": self.claude_effort,
+            "llm_effort": self.llm_effort,
             "google_client_secrets_present": self.google_client_secrets.exists(),
             "youtube_token_present": self.google_token_file.exists(),
             "youtube_api_key_configured": bool(self.youtube_api_key),
