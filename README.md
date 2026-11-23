@@ -6,7 +6,7 @@ and posts them:
 * **YouTube Shorts**: uploaded as **private**, on a daily schedule.
 * **Instagram Reels** (optional): published automatically, or after you approve each one.
 
-**Claude Sonnet makes the decisions:**
+**An LLM (Groq, `openai/gpt-oss-120b`) makes the decisions:**
 * which of your videos to use
 * which 15–40 s section to cut
 * the titles, description, hashtags and Instagram caption
@@ -34,7 +34,7 @@ cd YT_ShortAutomation4Music
 Open **http://127.0.0.1:8000**. The first time, the app takes you to **Setup**:
 
 1. **YouTube channel**: paste your channel URL (`https://www.youtube.com/@yourhandle`) and click **Verify channel**.
-2. **Claude**: paste your Anthropic API key (from console.anthropic.com) and click **Test API key**.
+2. **AI model**: paste your Groq API key (from console.groq.com → API Keys) and click **Test API key**.
 3. Click **Save settings**, then **Run now**. The first runs are dry-runs: everything happens except uploading.
 4. Optional: connect YouTube (needed for analytics and uploads) and Instagram, as described below.
 5. When you're happy with the dry-runs, turn **Dry-run** off under **Controls**.
@@ -45,14 +45,14 @@ until you press **Ctrl+C**. To keep it running, leave the terminal open (and the
 ### Requirements
 * macOS with Python 3.11+
 * FFmpeg + ffprobe. If they're missing: `brew install ffmpeg`
-* An Anthropic API key
+* A Groq API key (free tier available at console.groq.com)
 * Optional: a Google Cloud OAuth client (YouTube) and an Instagram professional account
 
 ## Where your settings are stored
 | What | Where | Survives restart |
 |---|---|---|
 | Channel, branding, schedule, limits, Instagram options | SQLite `data/automation.sqlite3` | ✓ |
-| Anthropic key, YouTube API key, Instagram token | **macOS Keychain** (service `music-shorts-automation`); falls back to `data/secrets.json` (chmod 600) if the Keychain isn't available | ✓ |
+| Groq key, YouTube API key, Instagram token | **macOS Keychain** (service `music-shorts-automation`); falls back to `data/secrets.json` (chmod 600) if the Keychain isn't available | ✓ |
 | Google OAuth client + refresh token | `credentials/client_secret.json`, `credentials/token.json` (chmod 600) | ✓ |
 
 The dashboard never displays saved secrets. It only shows whether a secret is set and its last 4 characters.
@@ -110,7 +110,7 @@ the Instagram caption alongside the YouTube metadata.
 | Setup | Every setting, with connection tests, saved permanently |
 
 ## How decisions are made
-**Source selection (Claude).** Python lists your channel's uploads with yt-dlp **metadata only**. It filters them
+**Source selection (model).** Python lists your channel's uploads with yt-dlp **metadata only**. It filters them
 for eligibility only:
 * not already uploaded to YouTube
 * source length within `min/max source length`
@@ -121,7 +121,7 @@ It then collects analytics (`channel==MINE`, the last 365 days) and music trends
 category, in your regions). Claude ranks every candidate from 0 to 100 and picks one. **Only that video is
 downloaded.** If the download fails, Claude chooses the next one.
 
-**Clip selection (Claude).** Claude can't hear audio or watch the full video, and the dashboard says so.
+**Clip selection (model).** Claude can't hear audio or watch the full video, and the dashboard says so.
 Instead it gets:
 * 5 s bins of loudness, onsets, beats, brightness, transitions and repetition (how chorus-like a section is)
 * tempo and beat times
@@ -132,19 +132,18 @@ Instead it gets:
 It returns start/end times with its reasoning and the alternatives it considered. Python checks that the clip is
 15–40 s long and inside the track, and FFmpeg trims at exactly those timestamps.
 
-**Metadata (Claude).** 3–5 title options and a recommended title, a description, hashtags (`#Shorts` is added if
+**Metadata (model).** 3–5 title options and a recommended title, a description, hashtags (`#Shorts` is added if
 missing), an Instagram caption, and a strategy note. Everything is checked against a schema and the rules above.
 
-Every Claude call uses the model you set (default `claude-sonnet-5-5`) with
-`output_config={"effort": <effort>, "format": {"type": "json_schema", ...}}`.
+Every decision call uses the model you set (default `openai/gpt-oss-120b` on Groq) with
+`reasoning_effort` set from Setup and a `json_schema` response format. The model reads text only, so still frames
+are not sent; the dashboard lists that as an evidence limitation.
 
 ## Rendering
 * **Format:** 1080×1920, 30 fps, H.264/AAC, MP4, `+faststart`. This meets both YouTube Shorts and Instagram Reels
   requirements.
-* **Layout:** your video sits uncropped over a blurred fill of itself, so there are no black bars.
-* **On screen:** title and artist, timed lyrics when captions exist, a waveform or frequency-bar visualizer, your
-  handle, and a progress bar.
-* **Branding:** colors, fonts, visualizer and encoder preset are set in Setup.
+* **Look:** the original video, centre-cropped to 9:16. No text, visualizer or overlays are added; the audio gets a
+  short fade in and out.
 
 ## Scheduling & reliability
 * **Slots:** set in your time zone (default 11:00 and 19:00). Slots missed while the Mac was asleep or off are
@@ -158,7 +157,7 @@ Every Claude call uses the model you set (default `claude-sonnet-5-5`) with
   * a source is never published twice
   * if publishing fails, **Retry** skips the YouTube upload that already succeeded and reuses Instagram's
     already-processed container
-* **Logs:** rotating, with secrets (Anthropic, Google and Instagram tokens) scrubbed from every line.
+* **Logs:** rotating, with secrets (Groq, Google and Instagram tokens) scrubbed from every line.
 * **Notifications:** macOS notifications appear only for failures or when you need to act.
 * **Network:** the server binds to `127.0.0.1` only, and requests from other hosts are rejected.
 
@@ -166,7 +165,7 @@ Every Claude call uses the model you set (default `claude-sonnet-5-5`) with
 ```bash
 .venv/bin/python -m pytest -q
 ```
-Anthropic, YouTube, Instagram and yt-dlp are all mocked, and secrets use a temporary file store, never your
+Groq, YouTube, Instagram and yt-dlp are all mocked, and secrets use a temporary file store, never your
 Keychain. FFmpeg and librosa run for real on a synthetic clip. The tests cover:
 * the full pipeline, download-failure re-selection and clip repair
 * private-only uploads, track reuse and daily limits

@@ -3,8 +3,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from app.config import settings
 from app.pipeline.render import validate_output
-from tests.conftest import FakeAnthropic, FakeYouTube, make_listing
+from tests.conftest import FakeGroq, FakeYouTube, make_listing
 
 
 def stage_status(db, run_id):
@@ -29,7 +30,6 @@ def test_dry_run_end_to_end(db, make_runner):
     out = Path(run["output_path"])
     check = validate_output(out, 24.0)
     assert check["valid"], check["checks"]
-    assert run["video_info"]["lyric_cues_rendered"] == 2
     assert run["metadata"]["recommended_title"] == "Title B"
     assert "#Shorts" in run["metadata"]["hashtags"] and "#music" in run["metadata"]["hashtags"]
     assert any("did not listen" in l for l in run["evidence_limitations"])
@@ -41,11 +41,12 @@ def test_dry_run_end_to_end(db, make_runner):
 
     # Every Claude call used the configured model, medium effort and a JSON schema
     for call in ctx.claude.calls:
-        assert call["output_config"]["effort"] == "medium"
-        assert call["output_config"]["format"]["type"] == "json_schema"
-    # Clip selection received still frames as images
-    clip_call = next(c for c in ctx.claude.calls if "expert music editor" in c["system"])
-    assert any(b.get("type") == "image" for b in clip_call["messages"][0]["content"])
+        assert call["reasoning_effort"] == settings.claude_effort
+        assert call["response_format"]["type"] == "json_schema"
+    # Clip selection is text-only: frames are not sent, and the prompt says so
+    clip_call = next(c for c in ctx.claude.calls if "expert music editor" in c["messages"][0]["content"])
+    assert "still frame(s) were NOT attached" in clip_call["messages"][1]["content"]
+    assert all(isinstance(m["content"], str) for m in clip_call["messages"])
     # Large intermediates are cleaned after success
     assert not (Path(run["output_path"]).parent.parent / "work" / f"run_{run_id}" / "source.mp4").exists()
 
@@ -63,10 +64,10 @@ def test_download_failure_asks_claude_for_next(db, make_runner):
 
 
 def test_invalid_clip_is_repaired_by_claude(db, make_runner):
-    ctx = make_runner(claude=FakeAnthropic(bad_first_clip=True))
+    ctx = make_runner(claude=FakeGroq(bad_first_clip=True))
     run_id = db.create_run("manual", dry_run=True)
     assert ctx.runner.execute(run_id) == "succeeded"
-    clip_calls = [c for c in ctx.claude.calls if "expert music editor" in c["system"]]
+    clip_calls = [c for c in ctx.claude.calls if "expert music editor" in c["messages"][0]["content"]]
     assert len(clip_calls) == 2
     assert "failed validation" in clip_calls[1]["messages"][-1]["content"]
     run = db.get_run(run_id)

@@ -68,7 +68,7 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
         log.info("Dashboard ready at http://%s:%d (dry_run=%s, scheduler %s, secrets in %s)", settings.host,
                  settings.port, manager.dry_run, "paused" if manager.paused else "active", store.secrets.backend)
         if not settings.is_configured:
-            log.warning("Setup required: open the dashboard → Setup to add your channel and Anthropic API key")
+            log.warning("Setup required: open the dashboard → Setup to add your channel and Groq API key")
         yield
         log.info("Shutting down gracefully…")
         await manager.shutdown()
@@ -104,8 +104,8 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
         warnings = []
         if not settings.channel_url:
             warnings.append("Setup: add your YouTube channel URL (Setup → YouTube channel).")
-        if not settings.anthropic_api_key:
-            warnings.append("Setup: add your Anthropic API key — Claude makes every decision (Setup → Claude).")
+        if not settings.groq_api_key:
+            warnings.append("Setup: add your Groq API key — the model makes every decision (Setup → AI model).")
         if settings.is_configured and not settings.google_token_file.exists():
             warnings.append("YouTube not connected — analytics unavailable and uploads impossible "
                             "(Setup → YouTube API access → Connect YouTube).")
@@ -160,7 +160,7 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
     @app.post("/api/runs")
     async def run_now():
         if not settings.is_configured:
-            raise HTTPException(400, "Complete Setup first: add your YouTube channel URL and Anthropic API key")
+            raise HTTPException(400, "Complete Setup first: add your YouTube channel URL and Groq API key")
         rid, msg = await manager.start_run("manual")
         if rid is None:
             raise HTTPException(409, msg)
@@ -214,14 +214,19 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
                 store.set_internal("channel_id", info["channel_id"])
                 store.set_internal("channel_title", info.get("channel") or "")
                 return {"message": f"Found “{info.get('channel')}” ({info['channel_id']})"}
-            if target == "anthropic":
-                import anthropic
-                if not settings.anthropic_api_key:
-                    raise ValueError("Save an Anthropic API key first")
-                client = anthropic.Anthropic(api_key=settings.anthropic_api_key, base_url=settings.anthropic_base_url,
-                                             max_retries=1, timeout=30)
-                m = client.models.retrieve(settings.claude_model)
-                return {"message": f"Key works · model {getattr(m, 'display_name', None) or m.id}"}
+            if target == "groq":
+                if not settings.groq_api_key:
+                    raise ValueError("Save a Groq API key first")
+                import httpx
+                r = httpx.get(settings.groq_base_url.rstrip("/") + "/models", timeout=30,
+                              headers={"Authorization": f"Bearer {settings.groq_api_key}"})
+                if r.status_code == 401:
+                    raise ValueError("Groq rejected this key (401). Check it at console.groq.com")
+                r.raise_for_status()
+                ids = {m.get("id") for m in r.json().get("data", [])}
+                if settings.groq_model not in ids:
+                    raise ValueError(f"Key works, but model {settings.groq_model!r} is not available to it")
+                return {"message": f"Key works · model {settings.groq_model}"}
             if target == "youtube":
                 from .pipeline.youtube_api import YouTubeService
                 ch = YouTubeService().my_channel()

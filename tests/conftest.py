@@ -1,4 +1,4 @@
-"""Shared fixtures. Every external API (Anthropic, YouTube, yt-dlp) is mocked;
+"""Shared fixtures. Every external API (Groq, YouTube, yt-dlp) is mocked;
 FFmpeg and librosa run for real on a small synthetic video."""
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ def isolated_settings(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "log_dir", tmp_path / "logs")
     monkeypatch.setattr(settings, "google_token_file", tmp_path / "creds" / "token.json")
     monkeypatch.setattr(settings, "google_client_secrets", tmp_path / "creds" / "client_secret.json")
-    monkeypatch.setattr(settings, "anthropic_api_key", "sk-ant-test-key-000000000000")
+    monkeypatch.setattr(settings, "groq_api_key", "gsk_test-key-000000000000")
     monkeypatch.setattr(settings, "youtube_api_key", "")
     monkeypatch.setattr(settings, "channel_id", "")
     monkeypatch.setattr(settings, "notifications_enabled", False)
@@ -80,27 +80,24 @@ Second lyric line
 
 
 # ---------------------------------------------------------------- fake Claude
-class FakeAnthropic:
-    """Mimics anthropic.Anthropic().messages.create with canned decisions."""
+class FakeGroq:
+    """Stands in for the Groq transport: receives the chat body and returns canned decisions."""
 
     def __init__(self, clip=(18.0, 42.0), source_pick=None, bad_first_clip=False):
         self.calls: list[dict] = []
         self.clip = clip
         self.source_pick = source_pick
         self.bad_first_clip = bad_first_clip
-        self.messages = SimpleNamespace(create=self.create)
 
     def _reply(self, obj):
-        return SimpleNamespace(content=[SimpleNamespace(type="text", text=json.dumps(obj))],
-                               usage=SimpleNamespace(input_tokens=100, output_tokens=50), stop_reason="end_turn")
+        return {"choices": [{"message": {"content": json.dumps(obj)}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 50}}
 
-    def create(self, **kw):
-        self.calls.append(kw)
-        system = kw["system"]
-        user_text = " ".join(b.get("text", "") for m in kw["messages"] if m["role"] == "user"
-                             for b in (m["content"] if isinstance(m["content"], list) else [{"text": m["content"]}]))
+    def create(self, body):
+        self.calls.append(body)
+        system = body["messages"][0]["content"]
+        first_text = body["messages"][1]["content"]
         if "music programming director" in system:
-            first_text = kw["messages"][0]["content"][0]["text"]
             if "could not be downloaded" in first_text:
                 failed = json.loads(first_text.split("could not be downloaded:\n")[1].split("\n\nRemaining")[0])
                 remaining = json.loads(first_text.split("Remaining eligible candidate IDs: ")[1].split("\n")[0])
@@ -116,7 +113,7 @@ class FakeAnthropic:
                 "selected_video_id": pick, "selection_score": 90, "explanation": "Strongest engagement.",
                 "evidence_used": ["public view counts"], "caveats": ["analytics unavailable"]})
         if "expert music editor" in system:
-            n_clip_calls = sum(1 for c in self.calls if "expert music editor" in c["system"])
+            n_clip_calls = sum(1 for c in self.calls if "expert music editor" in c["messages"][0]["content"])
             start, end = self.clip
             if self.bad_first_clip and n_clip_calls == 1:
                 start, end = 0.0, 55.0  # 55 s: invalid, must be repaired
@@ -131,7 +128,7 @@ class FakeAnthropic:
                 "description": "Full track on the channel.", "hashtags": ["music", "#testartist", "#remix"],
                 "instagram_caption": "Hook line 🎧\nTrack by Test Artist — full track on YouTube.\n#music #reels",
                 "strategy_explanation": "Keyword-led titles."})
-        raise AssertionError(f"Unexpected prompt: {system[:80]} / {user_text[:80]}")
+        raise AssertionError(f"Unexpected prompt: {system[:80]} / {first_text[:80]}")
 
 
 # --------------------------------------------------------- fake Instagram API
@@ -224,7 +221,7 @@ def make_runner(db, synthetic_video):
     def factory(claude=None, youtube=None, listing=None, fail_downloads=(), with_captions=True, ig=None):
         from app.pipeline.claude_client import ClaudeClient
 
-        fake_claude = claude or FakeAnthropic()
+        fake_claude = claude or FakeGroq()
         fake_yt = youtube or FakeYouTube()
         fake_ig = ig or FakeInstagram()
         downloads: list[str] = []

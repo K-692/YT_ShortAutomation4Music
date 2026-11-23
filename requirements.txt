@@ -1,6 +1,5 @@
 fastapi>=0.115
 uvicorn[standard]>=0.30
-anthropic>=0.70
 google-api-python-client>=2.140
 google-auth>=2.34
 google-auth-oauthlib>=1.2

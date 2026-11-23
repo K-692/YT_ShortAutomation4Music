@@ -4,202 +4,70 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Shorts Automation</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%237c5cff'/><path d='M12 9l11 7-11 7z' fill='white'/></svg>">
-  <link rel="stylesheet" href="/static/app.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23111'/><path d='M12 9l11 7-11 7z' fill='white'/></svg>">
+  <link rel="stylesheet" href="/static/app.css?v=2">
 </head>
 <body>
-<div class="shell">
-  <aside class="sidebar">
-    <div class="brand">
-      <div class="logo">▶</div>
-      <div><div class="brand-name">Shorts Automation</div><div class="brand-sub" id="channel-label">Not set up yet</div></div>
-    </div>
-    <nav id="nav">
-      <a href="#overview" class="active" data-section="overview"><span>◎</span>Overview</a>
-      <a href="#activity" data-section="activity"><span>≋</span>Live Activity</a>
-      <a href="#decisions" data-section="decisions"><span>✦</span>Claude Decisions</a>
-      <a href="#preview" data-section="preview"><span>▣</span>Video Preview</a>
-      <a href="#history" data-section="history"><span>☰</span>Upload History</a>
-      <a href="#logs" data-section="logs"><span>⌘</span>Logs</a>
-      <a href="#controls" data-section="controls"><span>⚙</span>Controls</a>
-      <a href="#setup" data-section="setup"><span>✎</span>Setup <span class="nav-dot" id="setup-dot"></span></a>
+<header class="top">
+  <div class="wrap top-row">
+    <a class="brand" href="#home">Shorts<span id="channel-label"></span></a>
+    <nav>
+      <a href="#home" data-view="home">Home</a>
+      <a href="#settings" data-view="settings">Settings <i class="dot-todo" id="setup-dot" hidden></i></a>
     </nav>
-    <div class="side-foot">
-      <div class="conn"><span class="dot" id="sse-dot"></span><span id="sse-label">Connecting…</span></div>
-      <div class="muted small">Local only · 127.0.0.1</div>
+    <button class="btn primary" id="btn-run">Run now</button>
+  </div>
+</header>
+
+<main class="wrap">
+  <div id="warnings"></div>
+
+  <!-- Home -->
+  <section id="view-home" class="view">
+    <div class="status-line">
+      <span class="state" id="status"><i class="led"></i><span>—</span></span>
+      <span class="sep">·</span><span id="next">—</span>
+      <span class="sep">·</span><span id="today">—</span>
+      <span class="mode" id="mode">—</span>
     </div>
-  </aside>
 
-  <main>
-    <header class="topbar">
-      <div class="topbar-left">
-        <span class="pill" id="status-pill">—</span>
-        <span class="pill pill-outline" id="dry-pill">—</span>
-        <span class="muted small" id="clock"></span>
-      </div>
-      <div class="topbar-right">
-        <label class="small muted" for="run-select">Run</label>
-        <select id="run-select"></select>
-        <button class="btn primary" id="btn-run-top">Run now</button>
-      </div>
-    </header>
-    <div id="warnings"></div>
+    <div class="progress-card" id="progress" hidden>
+      <div class="progress-text"><span id="progress-stage">Starting…</span><span id="progress-pct"></span></div>
+      <div class="bar"><i id="progress-bar"></i></div>
+    </div>
 
-    <!-- A. Overview -->
-    <section id="overview" class="section">
-      <h2>Overview</h2>
-      <div class="grid kpis">
-        <div class="card kpi"><div class="kpi-label">Application status</div><div class="kpi-value" id="k-status">—</div><div class="kpi-sub" id="k-status-sub"></div></div>
-        <div class="card kpi"><div class="kpi-label">Next scheduled run</div><div class="kpi-value" id="k-next">—</div><div class="kpi-sub" id="k-next-sub"></div></div>
-        <div class="card kpi"><div class="kpi-label">Uploads today</div><div class="kpi-value" id="k-today">0</div><div class="kpi-sub" id="k-today-sub"></div></div>
-        <div class="card kpi"><div class="kpi-label">Total successful uploads</div><div class="kpi-value" id="k-total">0</div><div class="kpi-sub" id="k-total-sub"></div></div>
-        <div class="card kpi"><div class="kpi-label">Instagram Reels</div><div class="kpi-value" id="k-ig">—</div><div class="kpi-sub" id="k-ig-sub"></div></div>
-        <div class="card kpi"><div class="kpi-label">Failed runs</div><div class="kpi-value" id="k-failed">0</div><div class="kpi-sub" id="k-failed-sub"></div></div>
-      </div>
-      <div class="grid two">
-        <div class="card">
-          <div class="card-head"><h3>Current pipeline progress</h3><span class="muted small" id="progress-run"></span></div>
-          <div class="progress"><div class="progress-bar" id="progress-bar"></div></div>
-          <div class="stage-chips" id="stage-chips"></div>
-        </div>
-        <div class="card">
-          <div class="card-head"><h3>Latest selected track</h3></div>
-          <div id="latest-track" class="latest-track muted">No track selected yet.</div>
-        </div>
-      </div>
-      <div class="card">
-        <div class="card-head"><h3>Recent runs</h3></div>
-        <div class="table-wrap"><table class="table" id="recent-runs"></table></div>
-      </div>
-    </section>
+    <div class="short" id="short">
+      <div class="player" id="player"><div class="empty">No Short yet.<br>Click <b>Run now</b> to make one.</div></div>
+      <div class="short-info" id="short-info"></div>
+    </div>
 
-    <!-- B. Live activity -->
-    <section id="activity" class="section">
-      <h2>Live Activity <span class="muted small" id="activity-run"></span></h2>
-      <div class="card"><ol class="timeline" id="timeline"></ol></div>
-    </section>
+    <h2>History</h2>
+    <ul class="history" id="history"></ul>
 
-    <!-- C. Claude decisions -->
-    <section id="decisions" class="section">
-      <h2>Claude Decisions <span class="muted small" id="decisions-run"></span></h2>
-      <div class="card limitations" id="limitations"></div>
-      <div class="grid two">
-        <div class="card">
-          <div class="card-head"><h3>Selected source video</h3><span class="badge" id="dl-status"></span></div>
-          <div id="selected-source" class="muted">No selection yet.</div>
-        </div>
-        <div class="card">
-          <div class="card-head"><h3>Selected clip</h3></div>
-          <div id="clip-decision" class="muted">No clip decision yet.</div>
-        </div>
-      </div>
-      <div class="card">
-        <div class="card-head"><h3>Evaluated candidates &amp; ranking</h3><span class="muted small" id="cand-count"></span></div>
-        <div class="table-wrap"><table class="table" id="candidates"></table></div>
-      </div>
-      <div class="grid two">
-        <div class="card"><div class="card-head"><h3>Generated metadata</h3></div><div id="metadata" class="muted">Not generated yet.</div></div>
-        <div class="card"><div class="card-head"><h3>Analytics &amp; trend evidence</h3></div><div id="evidence" class="muted">No evidence collected yet.</div></div>
-      </div>
-      <div class="card">
-        <div class="card-head"><h3>Raw decision records</h3><span class="muted small">exact JSON returned by Claude</span></div>
-        <div id="raw-decisions"></div>
-      </div>
-    </section>
+    <details class="log">
+      <summary>Activity log</summary>
+      <div class="logbox" id="logbox"></div>
+    </details>
+  </section>
 
-    <!-- D. Preview -->
-    <section id="preview" class="section">
-      <h2>Video Preview <span class="muted small" id="preview-run"></span></h2>
-      <div class="grid preview-grid">
-        <div class="card phone-card">
-          <div class="phone" id="phone"><div class="muted center">No rendered Short for this run.</div></div>
-        </div>
-        <div>
-          <div class="card" id="preview-info"></div>
-          <div class="card" id="instagram-card"></div>
-        </div>
+  <!-- Settings -->
+  <section id="view-settings" class="view" hidden>
+    <div class="card">
+      <h3>Automation</h3>
+      <div class="row">
+        <div><div>Upload to YouTube</div><div class="hint">Off = test mode: Shorts are made but not uploaded. Uploads are always private.</div></div>
+        <label class="switch"><input type="checkbox" id="live-toggle"><span></span></label>
       </div>
-    </section>
-
-    <!-- E. History -->
-    <section id="history" class="section">
-      <h2>Upload History</h2>
-      <div class="card">
-        <div class="toolbar">
-          <input type="search" id="history-q" placeholder="Search track, title, source or YouTube ID…">
-          <label class="check"><input type="checkbox" id="history-dry" checked> include dry-runs</label>
-        </div>
-        <div class="table-wrap"><table class="table" id="history-table"></table></div>
+      <div class="row">
+        <div><div>Daily schedule</div><div class="hint" id="sched-desc"></div></div>
+        <label class="switch"><input type="checkbox" id="sched-toggle"><span></span></label>
       </div>
-    </section>
-
-    <!-- F. Logs -->
-    <section id="logs" class="section">
-      <h2>Logs</h2>
-      <div class="card">
-        <div class="toolbar">
-          <input type="date" id="log-date">
-          <select id="log-run"><option value="">All executions</option></select>
-          <select id="log-level">
-            <option value="">All levels</option><option value="INFO">Info+</option>
-            <option value="WARNING">Warning+</option><option value="ERROR">Error+</option>
-          </select>
-          <input type="search" id="log-q" placeholder="Filter text…">
-          <label class="check"><input type="checkbox" id="log-live" checked> live</label>
-        </div>
-        <div class="logbox" id="logbox"></div>
-      </div>
-    </section>
-
-    <!-- G. Controls -->
-    <section id="controls" class="section">
-      <h2>Controls</h2>
-      <div class="grid three">
-        <div class="card">
-          <h3>Scheduler</h3>
-          <p class="muted small" id="sched-desc"></p>
-          <div class="btn-row">
-            <button class="btn" id="btn-pause">Pause scheduler</button>
-            <button class="btn" id="btn-resume">Start / resume scheduler</button>
-          </div>
-        </div>
-        <div class="card">
-          <h3>Pipeline</h3>
-          <p class="muted small">Runs never overlap. Uploads are always <b>private</b>; public publishing is disabled.</p>
-          <div class="btn-row">
-            <button class="btn primary" id="btn-run">Run pipeline now</button>
-            <button class="btn" id="btn-retry" disabled>Retry selected failed run</button>
-          </div>
-        </div>
-        <div class="card">
-          <h3>Dry-run mode</h3>
-          <p class="muted small">Dry-run performs every step (real Claude decisions, download, render) but never uploads.</p>
-          <label class="switch"><input type="checkbox" id="dry-toggle"><span class="slider"></span><span id="dry-label">—</span></label>
-        </div>
-      </div>
-      <div class="card">
-        <div class="card-head"><h3>Generated output files</h3><button class="btn small-btn" id="btn-reveal">Open folder in Finder</button></div>
-        <div class="table-wrap"><table class="table" id="files-table"></table></div>
-      </div>
-      <div class="card">
-        <div class="card-head"><h3>Configuration</h3><span class="muted small">secrets are never displayed</span></div>
-        <div id="config" class="kv"></div>
-      </div>
-    </section>
-
-    <!-- H. Setup -->
-    <section id="setup" class="section">
-      <h2>Setup <span class="muted small" id="setup-sub"></span></h2>
-      <div class="card setup-intro" id="setup-intro"></div>
-      <div id="setup-groups"></div>
-      <div class="setup-actions">
-        <span class="muted small" id="setup-status"></span>
-        <button class="btn primary" id="btn-save-setup">Save settings</button>
-      </div>
-    </section>
-  </main>
-</div>
+    </div>
+    <div id="setup-groups"></div>
+    <div class="save-bar"><span class="hint" id="setup-status"></span><button class="btn primary" id="btn-save-setup">Save</button></div>
+  </section>
+</main>
 <div id="toast"></div>
-<script src="/static/app.js"></script>
+<script src="/static/app.js?v=2"></script>
 </body>
 </html>

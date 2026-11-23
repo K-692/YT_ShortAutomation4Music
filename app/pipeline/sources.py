@@ -138,10 +138,12 @@ def download_video(video_id: str, dest_dir: Path, expected_channel_id: str | Non
         "format": "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b",
         "merge_output_format": "mp4",
         "outtmpl": str(dest_dir / "source.%(ext)s"),
-        "writesubtitles": True,
-        "writeautomaticsub": True,
-        "subtitleslangs": ["en.*", "hi.*", "orig"],
-        "subtitlesformat": "vtt/best",
+        # Captions are not downloaded: YouTube rate-limits subtitle requests (HTTP 429) and that
+        # aborted otherwise-good media downloads. Lyrics are shown only when captions exist locally.
+        "writesubtitles": False,
+        "writeautomaticsub": False,
+        "sleep_interval": 2,
+        "max_sleep_interval": 5,
         "fragment_retries": 10,
         "concurrent_fragment_downloads": 4,
         "overwrites": True,

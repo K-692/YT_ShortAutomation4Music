@@ -1,6 +1,6 @@
 """Logging: rotating file log + SQLite log table + live dashboard stream.
 
-A redaction filter scrubs secrets (configured keys, OAuth tokens, Anthropic
+A redaction filter scrubs secrets (configured keys, OAuth tokens, Groq
 keys, client secrets) from every record before it reaches any handler.
 The current run id and pipeline stage are carried in context variables, which
 `asyncio.to_thread` propagates into worker threads.
@@ -18,7 +18,7 @@ current_run: contextvars.ContextVar[int | None] = contextvars.ContextVar("curren
 current_stage: contextvars.ContextVar[str | None] = contextvars.ContextVar("current_stage", default=None)
 
 _PATTERNS = [
-    re.compile(r"sk-ant-[A-Za-z0-9_\-]{8,}"),
+    re.compile(r"gsk_[A-Za-z0-9_\-]{8,}"),
     re.compile(r"ya29\.[A-Za-z0-9_\-\.]{10,}"),
     re.compile(r"1//[A-Za-z0-9_\-]{20,}"),  # Google refresh tokens
     re.compile(r"AIza[0-9A-Za-z_\-]{30,}"),  # Google API keys

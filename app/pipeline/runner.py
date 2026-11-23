@@ -160,8 +160,8 @@ class PipelineRunner:
             if not settings.channel_url:
                 raise SkipRun("Setup required: add your YouTube channel URL in the dashboard's Setup section",
                               needs_attention=True)
-            if not settings.anthropic_api_key:
-                raise SkipRun("Setup required: add your Anthropic API key in the dashboard's Setup section",
+            if not settings.groq_api_key:
+                raise SkipRun("Setup required: add your Groq API key in the dashboard's Setup section",
                               needs_attention=True)
             resume = self._resume_state(run)
             if resume:
@@ -340,7 +340,7 @@ class PipelineRunner:
         with self.stage(run_id, "source_selection") as st:
             sel, raw, usage = decisions.select_source(self.deps.claude, evidence)
             self.db.rank_candidates(run_id, [r.model_dump() for r in sel.ranking])
-            self.db.save_decision(run_id, "source_selection", settings.claude_model, evidence, raw, usage)
+            self.db.save_decision(run_id, "source_selection", settings.groq_model, evidence, raw, usage)
             st.details.update({"selected_video_id": sel.selected_video_id, "selection_score": sel.selection_score,
                                "candidates_ranked": len(sel.ranking), "tokens": usage})
             self.bus.publish("decision", run_id=run_id, kind="source_selection")
@@ -366,7 +366,7 @@ class PipelineRunner:
                     if attempt == settings.max_download_attempts:
                         break
                     nxt, nraw, nusage = decisions.select_next_source(self.deps.claude, evidence, raw, failures)
-                    self.db.save_decision(run_id, "source_reselection", settings.claude_model,
+                    self.db.save_decision(run_id, "source_reselection", settings.groq_model,
                                           {"failures": failures}, nraw, nusage)
                     self.bus.publish("decision", run_id=run_id, kind="source_reselection")
                     selected_id = nxt.selected_video_id
@@ -420,7 +420,7 @@ class PipelineRunner:
         with self.stage(run_id, "clip_selection") as st:
             clip, craw, cusage = decisions.select_clip(self.deps.claude, clip_evidence, frames)
             stored_evidence = {**clip_evidence, "frames": [{"time": f["time"], "file": _media_rel(f["path"])} for f in frames]}
-            self.db.save_decision(run_id, "clip_selection", settings.claude_model, stored_evidence, craw, cusage)
+            self.db.save_decision(run_id, "clip_selection", settings.groq_model, stored_evidence, craw, cusage)
             start, end = round(clip.start_seconds, 3), round(clip.end_seconds, 3)
             self.db.update_run(run_id, clip_start=start, clip_end=end)
             st.details.update({"start": start, "end": end, "length": round(end - start, 2),
@@ -430,17 +430,14 @@ class PipelineRunner:
         # 8. Render + validate
         out_path = settings.output_dir / f"run_{run_id}_{selected_id}.mp4"
         with self.stage(run_id, "render") as st:
-            info = render.render_short(source=source_path, start=start, end=end, title=_display_title(dl, cand),
-                                       artist=dl.get("artist") or settings.effective_artist, cues=cues, out_path=out_path,
+            info = render.render_short(source=source_path, start=start, end=end, out_path=out_path,
                                        work_dir=work / "render", cancel_check=self.stop_event.is_set)
             check = render.validate_output(out_path, end - start)
             check["poster"] = _media_rel(info["poster"]) if info.get("poster") else None
             check["file"] = _media_rel(str(out_path))
-            check["lyric_cues_rendered"] = info["lyric_cues_rendered"]
             self.db.update_run(run_id, output_path=str(out_path), video_info=check)
             st.details.update({k: check[k] for k in ("valid", "width", "height", "duration", "video_codec", "audio_codec")})
             st.details["checks"] = check["checks"]
-            st.details["lyric_cues_rendered"] = info["lyric_cues_rendered"]
             if not check["valid"]:
                 raise StageFailed(f"ffprobe validation failed: {[k for k, v in check['checks'].items() if not v]}")
 
@@ -464,7 +461,7 @@ class PipelineRunner:
             meta, mraw, musage = decisions.generate_metadata(self.deps.claude, meta_evidence)
             hashtags = meta.hashtags if any(h.lower() == "#shorts" for h in meta.hashtags) else meta.hashtags + ["#Shorts"]
             metadata = meta.model_dump() | {"hashtags": hashtags}
-            self.db.save_decision(run_id, "metadata", settings.claude_model, meta_evidence, mraw, musage)
+            self.db.save_decision(run_id, "metadata", settings.groq_model, meta_evidence, mraw, musage)
             self.db.update_run(run_id, metadata=metadata)
             st.details.update({"recommended_title": meta.recommended_title, "hashtags": hashtags, "tokens": musage})
             self.bus.publish("decision", run_id=run_id, kind="metadata")
@@ -695,9 +692,8 @@ class PipelineRunner:
             cands.append({
                 "video_id": c["video_id"], "title": c["title"], "duration_seconds": c["duration"],
                 "upload_date": m.get("upload_date"), "views": m.get("view_count"), "likes": m.get("like_count"),
-                "comments": m.get("comment_count"), "tags": m.get("tags"),
-                "description_excerpt": (m.get("description") or "")[:500],
-                "chapters": m.get("chapters"),
+                "comments": m.get("comment_count"),
+                "description_excerpt": (m.get("description") or "")[:200],
                 "analytics_last_365d": per_video.get(c["video_id"]),
             })
         return {
@@ -736,21 +732,13 @@ def _media_rel(path: str | None) -> str | None:
     return None
 
 
-def _display_title(dl: dict, cand: dict) -> str:
-    title = dl.get("track") or dl.get("title") or cand.get("title") or ""
-    for sep in (" | ", " || "):
-        if sep in title:
-            title = title.split(sep)[0]
-    return title.strip()
-
-
 def _trend_digest(trends: dict | None) -> dict | None:
     if not trends:
         return None
     out = {"source": trends.get("source"), "regions": {}}
     for region, data in trends.get("regions", {}).items():
         out["regions"][region] = [{"title": i["title"], "channel": i["channel"], "views": i["view_count"],
-                                   "tags": i["tags"][:6]} for i in data.get("items", [])[:15]]
+                                   } for i in data.get("items", [])[:8]]
     return out
 
 

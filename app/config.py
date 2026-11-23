@@ -46,10 +46,10 @@ def _path(name: str, default: str) -> Path:
 @dataclass
 class Settings:
     # --- AI -----------------------------------------------------------------
-    anthropic_api_key: str = field(default_factory=lambda: _str("ANTHROPIC_API_KEY"))
-    # Explicit so a stray ANTHROPIC_BASE_URL in the shell environment is never picked up.
-    anthropic_base_url: str = field(default_factory=lambda: _str("ANTHROPIC_API_BASE_URL", "https://api.anthropic.com"))
-    claude_model: str = field(default_factory=lambda: _str("CLAUDE_MODEL", "claude-sonnet-5-5"))
+    groq_api_key: str = field(default_factory=lambda: _str("GROQ_API_KEY"))
+    # Explicit so a stray GROQ_API_BASE_URL in the shell environment is never picked up.
+    groq_base_url: str = field(default_factory=lambda: _str("GROQ_API_BASE_URL", "https://api.groq.com/openai/v1"))
+    groq_model: str = field(default_factory=lambda: _str("GROQ_MODEL", "openai/gpt-oss-120b"))
     claude_effort: str = field(default_factory=lambda: _str("CLAUDE_EFFORT", "medium"))
     claude_max_tokens: int = field(default_factory=lambda: _int("CLAUDE_MAX_TOKENS", 8000))
     claude_max_frames: int = field(default_factory=lambda: _int("CLAUDE_MAX_FRAMES", 8))
@@ -135,7 +135,7 @@ class Settings:
     @property
     def is_configured(self) -> bool:
         """Minimum needed to run the pipeline: a channel and a Claude key."""
-        return bool(self.channel_url and self.anthropic_api_key)
+        return bool(self.channel_url and self.groq_api_key)
 
     @property
     def effective_artist(self) -> str:
@@ -154,13 +154,13 @@ class Settings:
         return bool(self.instagram_enabled and self.instagram_access_token)
 
     def secret_values(self) -> list[str]:
-        vals = [self.anthropic_api_key, self.youtube_api_key, self.instagram_access_token]
+        vals = [self.groq_api_key, self.youtube_api_key, self.instagram_access_token]
         return [v for v in vals if v and len(v) >= 6]
 
     def public_summary(self) -> dict:
         return {
-            "anthropic_configured": bool(self.anthropic_api_key),
-            "claude_model": self.claude_model,
+            "groq_configured": bool(self.groq_api_key),
+            "groq_model": self.groq_model,
             "claude_effort": self.claude_effort,
             "google_client_secrets_present": self.google_client_secrets.exists(),
             "youtube_token_present": self.google_token_file.exists(),

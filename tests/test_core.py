@@ -152,12 +152,12 @@ def test_parse_vtt_dedupes_rolling_captions(tmp_path):
 
 # ---------------------------------------------------------------- security
 def test_redaction():
-    text = ("key sk-ant-api03-abcdefghijklmnop token ya29.a0AfH6SMBxxxxxxxxxxxx "
+    text = ("key gsk_api03-abcdefghijklmnop token ya29.a0AfH6SMBxxxxxxxxxxxx "
             'refresh_token="1//0gabcdefghijklmnopqrstuv" GOCSPX-abcdefghijkl')
     out = redact(text)
-    for secret in ("sk-ant-api03", "ya29.a0", "1//0gabc", "GOCSPX-abc"):
+    for secret in ("gsk_api03", "ya29.a0", "1//0gabc", "GOCSPX-abc"):
         assert secret not in out
-    assert redact(f"value {settings.anthropic_api_key}") == "value ***"
+    assert redact(f"value {settings.groq_api_key}") == "value ***"
 
 
 # --------------------------------------------------------------------- API
@@ -172,8 +172,8 @@ def client(db):
 def test_api_status_and_controls(client, db):
     s = client.get("/api/status").json()
     assert s["dry_run"] is True
-    assert "anthropic_api_key" not in str(s).lower().replace("anthropic_configured", "")
-    assert settings.anthropic_api_key not in str(s)
+    assert "groq_api_key" not in str(s).lower().replace("groq_configured", "")
+    assert settings.groq_api_key not in str(s)
     assert len(s["stages"]) == 12
     assert client.post("/api/scheduler/pause").json() == {"paused": True}
     assert client.get("/api/status").json()["status"] == "Paused"

@@ -19,44 +19,43 @@ from tests.conftest import FakeInstagram
 def test_settings_survive_restart(db, monkeypatch):
     store = SettingsStore(db)
     assert store.secrets.backend == "file"
-    store.update({"channel_url": "@someartist", "anthropic_api_key": "sk-ant-abcdefghijklmnop1234",
+    store.update({"channel_url": "@someartist", "groq_api_key": "gsk_abcdefghijklmnop1234",
                   "slots": "20:30, 08:15", "timezone": "America/New_York", "trend_regions": "us,gb",
                   "artist_name": "Some Artist"})
     # Simulate a fresh process: wipe in-memory values, then load from SQLite + secret store.
-    for k, v in {"channel_url": "", "anthropic_api_key": "", "slots": ["11:00"], "timezone": "UTC",
+    for k, v in {"channel_url": "", "groq_api_key": "", "slots": ["11:00"], "timezone": "UTC",
                  "trend_regions": [], "artist_name": ""}.items():
         monkeypatch.setattr(settings, k, v)
     SettingsStore(db).load()
     assert settings.channel_url == "https://www.youtube.com/@someartist"
-    assert settings.anthropic_api_key == "sk-ant-abcdefghijklmnop1234"
+    assert settings.groq_api_key == "gsk_abcdefghijklmnop1234"
     assert settings.slots == ["08:15", "20:30"]
     assert settings.timezone == "America/New_York"
     assert settings.trend_regions == ["US", "GB"]
     assert settings.effective_artist == "Some Artist"
     assert settings.effective_handle == "@someartist"
     # Secret is not in SQLite and the file fallback is private
-    assert "sk-ant-abcdefghijklmnop1234" not in json.dumps(db.list_runs()) + str(db.get_setting("cfg.anthropic_api_key"))
+    assert "gsk_abcdefghijklmnop1234" not in json.dumps(db.list_runs()) + str(db.get_setting("cfg.groq_api_key"))
     secret_file = settings.data_dir / "secrets.json"
     assert oct(secret_file.stat().st_mode)[-3:] == "600"
 
 
 def test_values_never_expose_secrets(db):
     store = SettingsStore(db)
-    store.update({"anthropic_api_key": "sk-ant-zzzzzzzzzzzzzzzz9876"})
+    store.update({"groq_api_key": "gsk_zzzzzzzzzzzzzzzz9876"})
     vals = store.values()
-    assert vals["anthropic_api_key"] == {"set": True, "hint": "…9876"}
+    assert vals["groq_api_key"] == {"set": True, "hint": "…9876"}
     assert "zzzz" not in json.dumps(vals)
-    store.update({"anthropic_api_key": ""})  # remove
-    assert store.values()["anthropic_api_key"]["set"] is False
+    store.update({"groq_api_key": ""})  # remove
+    assert store.values()["groq_api_key"]["set"] is False
 
 
 @pytest.mark.parametrize("change,msg", [
     ({"channel_url": "https://example.com/me"}, "Channel URL"),
     ({"slots": "25:00"}, "Invalid slot"),
     ({"timezone": "Mars/Base"}, "Unknown time zone"),
-    ({"brand_accent": "purple"}, "#RRGGBB"),
     ({"instagram_enabled": True}, "Instagram access token"),
-    ({"anthropic_api_key": "not-a-key"}, "sk-ant-"),
+    ({"groq_api_key": "not-a-key"}, "gsk_"),
     ({"min_source_seconds": 900, "max_source_seconds": 600}, "shorter"),
 ])
 def test_settings_validation(db, change, msg):
@@ -218,10 +217,10 @@ def client(db):
 
 
 def test_config_api_roundtrip(client, monkeypatch):
-    monkeypatch.setattr(settings, "anthropic_api_key", "")
+    monkeypatch.setattr(settings, "groq_api_key", "")
     cfg = client.get("/api/config").json()
     assert {g["id"] for g in cfg["groups"]} >= {"channel", "ai", "instagram"}
-    r = client.put("/api/config", json={"values": {"anthropic_api_key": "sk-ant-qqqqqqqqqqqqqqqq4321",
+    r = client.put("/api/config", json={"values": {"groq_api_key": "gsk_qqqqqqqqqqqqqqqq4321",
                                                    "channel_url": "https://www.youtube.com/channel/UCabcdefghijklmnopqrstuv"}})
     assert r.status_code == 200, r.text
     assert "qqqq" not in r.text
@@ -232,7 +231,7 @@ def test_config_api_roundtrip(client, monkeypatch):
 
 
 def test_run_now_requires_setup(client, monkeypatch):
-    monkeypatch.setattr(settings, "anthropic_api_key", "")
+    monkeypatch.setattr(settings, "groq_api_key", "")
     r = client.post("/api/runs")
     assert r.status_code == 400 and "Setup" in r.json()["detail"]
     assert client.get("/api/status").json()["status"] == "Setup required"

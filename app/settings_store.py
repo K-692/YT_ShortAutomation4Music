@@ -41,10 +41,10 @@ class Field:
 
 GROUPS = [
     ("channel", "YouTube channel"),
-    ("ai", "Claude (Anthropic)"),
+    ("ai", "AI model (Groq)"),
     ("youtube", "YouTube API access"),
     ("instagram", "Instagram Reels"),
-    ("branding", "Branding & rendering"),
+    ("branding", "Video"),
     ("schedule", "Schedule & limits"),
     ("pipeline", "Source selection"),
 ]
@@ -52,12 +52,12 @@ GROUPS = [
 FIELDS: list[Field] = [
     Field("channel_url", "Channel URL", "channel", "url", "Your YouTube channel with music videos, e.g. https://www.youtube.com/@yourhandle",
           placeholder="https://www.youtube.com/@yourhandle", required=True),
-    Field("artist_name", "Artist name", "channel", help="Shown on every Short. Defaults to the channel name.", placeholder="(channel name)"),
-    Field("brand_handle", "Handle shown on video", "channel", help="Defaults to the @handle in the channel URL.", placeholder="@yourhandle"),
+    Field("artist_name", "Artist name", "channel", help="Used in titles and descriptions. Defaults to the channel name.", placeholder="(channel name)"),
+    Field("brand_handle", "Your handle", "channel", help="Used in descriptions. Defaults to the @handle in the channel URL.", placeholder="@yourhandle"),
 
-    Field("anthropic_api_key", "Anthropic API key", "ai", "secret", "From console.anthropic.com → API keys.", required=True),
-    Field("claude_model", "Claude model", "ai", help="Current Claude Sonnet model ID.", placeholder="claude-sonnet-5-5"),
-    Field("claude_effort", "Effort", "ai", "select", options=["low", "medium", "high"]),
+    Field("groq_api_key", "Groq API key", "ai", "secret", "From console.groq.com → API Keys.", required=True),
+    Field("groq_model", "Model", "ai", help="Groq model ID. Text-only: still frames are not sent to it.", placeholder="openai/gpt-oss-120b"),
+    Field("claude_effort", "Reasoning effort", "ai", "select", options=["low", "medium", "high"]),
     Field("claude_max_frames", "Frames sent for clip choice", "ai", "int", min=0, max=20),
 
     Field("youtube_api_key", "YouTube Data API key (optional)", "youtube", "secret",
@@ -78,13 +78,6 @@ FIELDS: list[Field] = [
     Field("instagram_api_version", "Graph API version", "instagram", placeholder="v23.0"),
     Field("instagram_share_to_feed", "Also show Reel in the profile grid", "instagram", "bool"),
 
-    Field("brand_primary", "Text color", "branding", "color"),
-    Field("brand_accent", "Accent color", "branding", "color"),
-    Field("brand_secondary", "Secondary color", "branding", "color"),
-    Field("font_bold", "Bold font file", "branding", help="Path to a .ttf/.otf file on this Mac."),
-    Field("font_regular", "Regular font file", "branding"),
-    Field("lyrics_font_name", "Lyrics font name", "branding", help="Installed font family name used for captions."),
-    Field("visualizer_style", "Visualizer", "branding", "select", options=["waves", "bars"]),
     Field("render_preset", "Encoder preset", "branding", "select", options=["veryfast", "fast", "medium", "slow"]),
 
     Field("timezone", "Time zone", "schedule", help="IANA name, e.g. Asia/Kolkata, America/New_York.", required=True),
@@ -93,7 +86,7 @@ FIELDS: list[Field] = [
     Field("max_daily_uploads", "Max uploads per day", "schedule", "int", min=1, max=10),
     Field("notifications_enabled", "macOS failure notifications", "schedule", "bool"),
 
-    Field("max_candidates", "Candidates shown to Claude", "pipeline", "int", min=3, max=50),
+    Field("max_candidates", "Videos to consider per run", "pipeline", "int", min=3, max=50),
     Field("min_source_seconds", "Min source length (s)", "pipeline", "int", min=20, max=3600),
     Field("max_source_seconds", "Max source length (s)", "pipeline", "int", min=60, max=7200),
     Field("exclude_video_ids", "Never use these video IDs", "pipeline", "list",
@@ -194,8 +187,6 @@ def _validate(key: str, value: Any) -> Any:
         if not re.fullmatch(r"https?://(www\.|m\.)?youtube\.com/(@[\w.\-]+|channel/UC[\w\-]{22}|c/[\w.\-]+|user/[\w.\-]+)", value):
             raise SettingsError("Channel URL must look like https://www.youtube.com/@handle or .../channel/UC…")
         value = re.sub(r"/(videos|shorts|streams|featured)$", "", value)
-    if key in ("brand_primary", "brand_accent", "brand_secondary") and value and not re.fullmatch(r"#[0-9A-Fa-f]{6}", value):
-        raise SettingsError(f"{BY_KEY[key].label}: use a #RRGGBB color")
     if key == "timezone" and value:
         try:
             ZoneInfo(value)
@@ -213,14 +204,12 @@ def _validate(key: str, value: Any) -> Any:
         for v in value:
             if not re.fullmatch(r"[A-Z]{2}", v):
                 raise SettingsError(f"Invalid region code {v!r}")
-    if key in ("font_bold", "font_regular") and value and not os.path.exists(value):
-        raise SettingsError(f"Font file not found: {value}")
     if key == "instagram_api_version" and value and not re.fullmatch(r"v\d+\.\d+", value):
         raise SettingsError("Graph API version must look like v23.0")
-    if key == "claude_model" and value and not re.fullmatch(r"[\w.\-]+", value):
+    if key == "groq_model" and value and not re.fullmatch(r"[\w.\-]+", value):
         raise SettingsError("Invalid model ID")
-    if key == "anthropic_api_key" and value and not value.startswith("sk-ant-"):
-        raise SettingsError("Anthropic API keys start with sk-ant-")
+    if key == "groq_api_key" and value and not value.startswith("gsk_"):
+        raise SettingsError("Groq API keys start with gsk_")
     return value
 
 

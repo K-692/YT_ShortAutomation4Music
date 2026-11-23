@@ -89,8 +89,31 @@ hook/chorus/drop. Explain why this section beats the alternatives you considered
 Python's heuristic window hints are NOT decisions — you may ignore them. {NO_FABRICATION}"""
 
 
+_BIN_FIELDS = ("start", "rms_db_mean", "onset_strength_mean", "onsets_per_sec", "beats", "spectral_centroid_hz")
+
+
+def _compact_for_prompt(evidence: dict) -> dict:
+    """Shrink the clip evidence sent to the model (free-tier token limits).
+
+    Bins become rows with a legend, the raw beat list and per-sample series are dropped,
+    and long text is cut. The stored decision record keeps the full evidence.
+    """
+    audio = dict(evidence["audio"])
+    bins = audio.pop("bins", [])
+    audio.pop("beat_times_sample", None)
+    audio.pop("_series", None)
+    audio["bin_legend"] = list(_BIN_FIELDS) + ["transition_novelty", "repetition_score"]
+    audio["bin_rows"] = [[b.get(k) for k in _BIN_FIELDS] + [b.get("transition_novelty"), b.get("repetition_score")]
+                         for b in bins]
+    cues = evidence["captions"]["cues"][:60]
+    track = dict(evidence["track"])
+    track["description"] = (track.get("description") or "")[:500]
+    return {**evidence, "track": track, "audio": audio, "captions": {**evidence["captions"], "cues": cues}}
+
+
 def select_clip(claude: ClaudeClient, evidence: dict, frames: list[dict]) -> tuple[ClipSelection, dict, dict]:
     duration = float(evidence["audio"]["duration"])
+    evidence = _compact_for_prompt(evidence)
     lo, hi = settings.clip_min_seconds, settings.clip_max_seconds
 
     def validate(r: ClipSelection) -> None:
