@@ -129,11 +129,11 @@ def test_failure_is_recorded_and_retry_resumes_from_upload(db, make_runner):
     class FlakyYouTube(FakeYouTube):
         fail = True
 
-        def upload_private(self, path, body, progress_cb=None):
+        def upload_video(self, path, body, progress_cb=None):
             if self.fail:
                 self.fail = False
                 raise RuntimeError("connection reset")
-            return super().upload_private(path, body, progress_cb)
+            return super().upload_video(path, body, progress_cb)
 
     yt = FlakyYouTube()
     ctx = make_runner(youtube=yt)
@@ -158,3 +158,12 @@ def test_excluded_video_ids_are_never_candidates(db, make_runner, monkeypatch):
     assert ctx.runner.execute(run_id) == "succeeded"
     assert "vid00000000" not in {c["video_id"] for c in db.list_candidates(run_id)}
     assert ctx.downloads == ["vid00000001"]
+
+
+def test_public_setting_uploads_and_verifies_public(db, make_runner, monkeypatch):
+    monkeypatch.setattr(settings, "youtube_privacy", "public")
+    ctx = make_runner(youtube=FakeYouTube(privacy_after_upload="public"))
+    run_id = db.create_run("manual", dry_run=False)
+    assert ctx.runner.execute(run_id) == "succeeded"
+    assert ctx.yt.uploads[0]["body"]["status"]["privacyStatus"] == "public"
+    assert db.upload_for_run(run_id)["privacy_status"] == "public" and ctx.yt.forced == []

@@ -467,6 +467,7 @@ class PipelineRunner:
     # --------------------------------------------------------- upload/verify
     def _upload_and_verify(self, run_id: int, dry_run: bool, source_id: str, track_title: str,
                            out_path: Path, metadata: dict, prior_youtube_id: str | None = None) -> None:
+        want = "public" if settings.youtube_privacy == "public" else "private"
         if dry_run:
             with self.stage(run_id, "upload") as st:
                 st.skip("Dry-run mode: nothing uploaded")
@@ -512,30 +513,30 @@ class PipelineRunner:
                         log.info("Upload progress %d%%", pct)
                         self.bus.publish("upload_progress", run_id=run_id, percent=pct)
                 try:
-                    video_id = self.yt.upload_private(out_path, body, progress)
+                    video_id = self.yt.upload_video(out_path, body, progress)
                 except Exception as e:
                     self.db.update_upload(upload_id, status="unknown" if "timeout" in str(e).lower() else "failed",
                                           error=str(e)[:1000])
                     raise
             self.db.update_upload(upload_id, youtube_video_id=video_id, status="success", uploaded_at=_now(),
-                                  privacy_status="private")
+                                  privacy_status=want)
             self.db.update_run(run_id, youtube_video_id=video_id)
-            st.details.update({"youtube_video_id": video_id, "privacyStatus_requested": "private", "publishAt": None,
+            st.details.update({"youtube_video_id": video_id, "privacyStatus_requested": want, "publishAt": None,
                                "title": metadata["recommended_title"]})
 
         with self.stage(run_id, "privacy") as st:
-            res = self.yt.verify_private(video_id)
+            res = self.yt.verify_privacy(video_id)
             st.details.update(res)
             if not res.get("found"):
                 raise StageFailed(f"Uploaded video {video_id} not found during verification")
-            if res.get("privacyStatus") != "private" or res.get("publishAt"):
-                self.yt.force_private(video_id)
-                self.deps.notify("Shorts automation: privacy issue", f"Video {video_id} was not private; forced to private.")
-                res2 = self.yt.verify_private(video_id)
+            if res.get("privacyStatus") != want or res.get("publishAt"):
+                self.yt.set_privacy(video_id, want)
+                self.deps.notify("Shorts automation: privacy issue", f"Video {video_id} was not {want}; corrected to {want}.")
+                res2 = self.yt.verify_privacy(video_id)
                 st.details["after_fix"] = res2
-                if res2.get("privacyStatus") != "private":
-                    raise StageFailed(f"Video {video_id} is {res2.get('privacyStatus')}, could not force private")
-            self.db.update_upload(self.db.upload_for_run(run_id)["id"], privacy_status=res.get("privacyStatus", "private"))
+                if res2.get("privacyStatus") != want:
+                    raise StageFailed(f"Video {video_id} is {res2.get('privacyStatus')}, could not set it to {want}")
+            self.db.update_upload(self.db.upload_for_run(run_id)["id"], privacy_status=res.get("privacyStatus", want))
 
     # --------------------------------------------------------------- helpers
     def _public_yt(self) -> YouTubeService | None:

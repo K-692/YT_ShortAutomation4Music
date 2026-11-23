@@ -46,7 +46,7 @@ async function loadStatus() {
   $("#next").textContent = s.next_run ? `Next run ${fmtTime(s.next_run)}` : s.config.configured ? "Schedule paused" : "Finish Settings to start";
   $("#today").textContent = `${s.counts.uploads_today} of ${s.config.max_daily_uploads} uploaded today`;
   const mode = $("#mode");
-  mode.textContent = s.dry_run ? "Test mode — not uploading" : "Live — private uploads";
+  mode.textContent = s.dry_run ? "Test mode — not uploading" : `Live — ${s.config.youtube_privacy === "public" ? "public" : "private"} uploads`;
   mode.className = "mode" + (s.dry_run ? "" : " live");
   $("#warnings").innerHTML = s.warnings.map((w) => `<div class="warn">${esc(w)}</div>`).join("");
   $("#channel-label").textContent = s.config.channel_title || "";
@@ -165,8 +165,8 @@ function bindControls() {
   });
   $("#live-toggle").addEventListener("change", async (ev) => {
     const live = ev.target.checked;
-    if (live && !confirm("Turn on uploading? From now on each Short is uploaded to YouTube as PRIVATE.")) { ev.target.checked = false; return; }
-    try { await api("/api/settings/dry-run", { method: "POST", body: JSON.stringify({ enabled: !live }) }); toast(live ? "Uploading is on (private)" : "Test mode on"); }
+    if (live && !confirm(`Turn on uploading? From now on each Short is uploaded to YouTube as ${state.status?.config?.youtube_privacy === "public" ? "PUBLIC (live immediately)" : "PRIVATE"}.`)) { ev.target.checked = false; return; }
+    try { await api("/api/settings/dry-run", { method: "POST", body: JSON.stringify({ enabled: !live }) }); toast(live ? "Uploading is on" : "Test mode on"); }
     catch (e) { toast(e.message, true); ev.target.checked = !live; }
     loadStatus();
   });
@@ -314,6 +314,7 @@ function bindSetup() {
 
 async function saveSetup(quiet) {
   const changes = { ...setup.dirty };
+  if (changes.youtube_privacy === "public" && !confirm("Publish Shorts publicly? Each Short goes live on your channel immediately after upload, before you can review it.")) return false;
   if (!Object.keys(changes).length) { if (!quiet) toast("Nothing to save"); return true; }
   try {
     const res = await api("/api/config", { method: "PUT", body: JSON.stringify({ values: changes }) });

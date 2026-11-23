@@ -3,7 +3,7 @@
 A local macOS app for **any musician with a YouTube channel**. It turns your music videos into short vertical clips
 and posts them:
 
-* **YouTube Shorts**: uploaded as **private**, on a daily schedule.
+* **YouTube Shorts**: uploaded on a daily schedule, **private** by default (optionally public).
 
 **An LLM (Groq, `openai/gpt-oss-120b`) makes the decisions:**
 * which of your videos to use
@@ -116,7 +116,8 @@ are not sent; the dashboard lists that as an evidence limitation.
   recorded as *skipped*, with no catch-up. Nothing runs until Setup is complete.
 * **No duplicate or overlapping runs:** a unique slot key, one run at a time, and a process lock.
 * **YouTube uploads:**
-  * always `privacyStatus=private`, never `publishAt`, and verified after upload
+  * `privacyStatus=private` by default; set "Who can see uploaded Shorts" to `public` in Settings to publish
+    immediately. Never `publishAt`/unlisted, and the privacy is verified (and corrected) after upload
   * resumable, with backoff, and tagged per source so the same source is never uploaded twice
   * capped at the daily upload limit
 * **Logs:** rotating, with secrets (Groq and Google tokens) scrubbed from every line.

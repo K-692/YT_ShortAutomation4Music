@@ -140,20 +140,20 @@ class FakeYouTube:
     def find_existing_upload(self, source_id, playlist=None):
         return None
 
-    def upload_private(self, path, body, progress_cb=None):
-        assert body["status"]["privacyStatus"] == "private"
+    def upload_video(self, path, body, progress_cb=None):
+        assert body["status"]["privacyStatus"] in ("private", "public")
         assert "publishAt" not in body["status"]
         self.uploads.append({"path": str(path), "body": body})
         if progress_cb:
             progress_cb(1.0)
         return f"yt{len(self.uploads):09d}"
 
-    def verify_private(self, vid):
+    def verify_privacy(self, vid):
         return {"found": True, "privacyStatus": self.privacy_after_upload, "publishAt": None, "uploadStatus": "uploaded"}
 
-    def force_private(self, vid):
+    def set_privacy(self, vid, privacy="private"):
         self.forced.append(vid)
-        self.privacy_after_upload = "private"
+        self.privacy_after_upload = privacy
 
     def channel_analytics(self):
         raise AssertionError("analytics should not be called without OAuth")

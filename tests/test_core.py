@@ -136,9 +136,9 @@ def test_upload_body_always_private():
 def test_upload_refuses_non_private(tmp_path):
     yt = YouTubeService(creds=object(), data_api=object())
     with pytest.raises(ValueError):
-        yt.upload_private(tmp_path / "x.mp4", {"status": {"privacyStatus": "public"}})
+        yt.upload_video(tmp_path / "x.mp4", {"status": {"privacyStatus": "unlisted"}})
     with pytest.raises(ValueError):
-        yt.upload_private(tmp_path / "x.mp4", {"status": {"privacyStatus": "private", "publishAt": "2030-01-01T00:00:00Z"}})
+        yt.upload_video(tmp_path / "x.mp4", {"status": {"privacyStatus": "private", "publishAt": "2030-01-01T00:00:00Z"}})
 
 
 def test_parse_vtt_dedupes_rolling_captions(tmp_path):
@@ -277,3 +277,14 @@ def test_tab_watch_stops_only_after_grace_and_not_on_reload():
     assert not w.should_stop()
     w.closed(); t["now"] = 41
     assert w.should_stop()                # tab really gone
+
+
+def test_public_setting_controls_upload_privacy(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "youtube_privacy", "public")
+    body = YouTubeService.build_upload_body("T", "d", ["a"], "abc")
+    assert body["status"]["privacyStatus"] == "public" and "publishAt" not in body["status"]
+    yt = YouTubeService(creds=object(), data_api=object())
+    with pytest.raises(ValueError):  # body must match the setting
+        yt.upload_video(tmp_path / "x.mp4", {"status": {"privacyStatus": "private"}})
+    monkeypatch.setattr(settings, "youtube_privacy", "garbage")  # anything unknown stays private
+    assert YouTubeService.build_upload_body("T", "d", [], "abc")["status"]["privacyStatus"] == "private"

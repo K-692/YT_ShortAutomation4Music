@@ -276,20 +276,23 @@ class YouTubeService:
                 "categoryId": settings.youtube_category_id,
             },
             "status": {
-                "privacyStatus": "private",   # hard requirement: never public/unlisted
+                "privacyStatus": settings.youtube_privacy if settings.youtube_privacy == "public" else "private",
                 "selfDeclaredMadeForKids": False,
                 "embeddable": True,
             },
         }
-        assert "publishAt" not in body["status"]
+        assert "publishAt" not in body["status"] and body["status"]["privacyStatus"] in ("private", "public")
         return body
 
-    def upload_private(self, file_path: Path, body: dict, progress_cb: Callable[[float], None] | None = None) -> str:
+    def upload_video(self, file_path: Path, body: dict, progress_cb: Callable[[float], None] | None = None) -> str:
         from googleapiclient.errors import HttpError
         from googleapiclient.http import MediaFileUpload
 
-        if body.get("status", {}).get("privacyStatus") != "private" or "publishAt" in body.get("status", {}):
-            raise ValueError("Refusing upload: privacyStatus must be 'private' with no publishAt")
+        st = body.get("status", {})
+        if st.get("privacyStatus") not in ("private", "public") or "publishAt" in st:
+            raise ValueError("Refusing upload: privacyStatus must be 'private' or 'public' with no publishAt")
+        if st["privacyStatus"] != ("public" if settings.youtube_privacy == "public" else "private"):
+            raise ValueError("Refusing upload: privacy does not match the 'Who can see uploaded Shorts' setting")
         media = MediaFileUpload(str(file_path), mimetype="video/mp4", chunksize=8 * 1024 * 1024, resumable=True)
         request = self.data.videos().insert(part="snippet,status", body=body, media_body=media, notifySubscribers=False)
         response = None
@@ -319,7 +322,7 @@ class YouTubeService:
             raise RuntimeError(f"Unexpected upload response: {json.dumps(response)[:300]}")
         return response["id"]
 
-    def verify_private(self, video_id: str) -> dict:
+    def verify_privacy(self, video_id: str) -> dict:
         resp = with_retries(lambda: self.data.videos().list(part="status", id=video_id).execute(), "videos.list(status)")
         items = resp.get("items", [])
         if not items:
@@ -328,9 +331,9 @@ class YouTubeService:
         return {"found": True, "privacyStatus": st.get("privacyStatus"), "publishAt": st.get("publishAt"),
                 "uploadStatus": st.get("uploadStatus")}
 
-    def force_private(self, video_id: str) -> None:
+    def set_privacy(self, video_id: str, privacy: str) -> None:
         with_retries(lambda: self.data.videos().update(
-            part="status", body={"id": video_id, "status": {"privacyStatus": "private"}}).execute(), "videos.update")
+            part="status", body={"id": video_id, "status": {"privacyStatus": privacy}}).execute(), "videos.update")
 
 
 def save_client_secrets(raw: str) -> dict:

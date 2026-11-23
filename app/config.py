@@ -89,6 +89,7 @@ class Settings:
     visualizer_style: str = field(default_factory=lambda: _str("VISUALIZER_STYLE", "waves"))  # waves | bars
 
     # --- Scheduler ------------------------------------------------------------
+    youtube_privacy: str = field(default_factory=lambda: _str("YOUTUBE_PRIVACY", "private"))  # private | public
     stop_on_tab_close: bool = field(default_factory=lambda: _bool("STOP_ON_TAB_CLOSE", True))
     timezone: str = field(default_factory=lambda: _str("TIMEZONE", "Asia/Kolkata"))
     slots: list[str] = field(default_factory=lambda: [s.strip() for s in _str("SCHEDULE_SLOTS", "11:00,19:00").split(",") if s.strip()])
@@ -149,6 +150,7 @@ class Settings:
             "groq_configured": bool(self.groq_api_key),
             "groq_model": self.groq_model,
             "llm_effort": self.llm_effort,
+            "youtube_privacy": self.youtube_privacy,
             "google_client_secrets_present": self.google_client_secrets.exists(),
             "youtube_token_present": self.google_token_file.exists(),
             "youtube_api_key_configured": bool(self.youtube_api_key),
