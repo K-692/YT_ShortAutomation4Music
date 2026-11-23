@@ -1,4 +1,4 @@
-"""Setup persistence (any channel, no hardcoded keys) and Instagram publishing."""
+"""Setup persistence (any channel, no hardcoded keys)."""
 from __future__ import annotations
 
 import json
@@ -10,9 +10,7 @@ from fastapi.testclient import TestClient
 from app.config import settings
 from app.events import EventBus
 from app.logging_setup import redact
-from app.pipeline.instagram import InstagramClient, InstagramError
 from app.settings_store import SettingsError, SettingsStore
-from tests.conftest import FakeInstagram
 
 
 # ------------------------------------------------------------ persistence
@@ -54,7 +52,6 @@ def test_values_never_expose_secrets(db):
     ({"channel_url": "https://example.com/me"}, "Channel URL"),
     ({"slots": "25:00"}, "Invalid slot"),
     ({"timezone": "Mars/Base"}, "Unknown time zone"),
-    ({"instagram_enabled": True}, "Instagram access token"),
     ({"groq_api_key": "not-a-key"}, "gsk_"),
     ({"min_source_seconds": 900, "max_source_seconds": 600}, "shorter"),
 ])
@@ -69,11 +66,6 @@ def test_channel_change_resets_resolved_identity(db):
     store.set_internal("channel_title", "Old")
     store.update({"channel_url": "https://www.youtube.com/@newartist"})
     assert settings.channel_id == "" and settings.channel_title == ""
-
-
-def test_redacts_instagram_token(monkeypatch):
-    monkeypatch.setattr(settings, "instagram_access_token", "IGQWRPabcdefghijklmnop123456")
-    assert "IGQWRP" not in redact("calling with IGQWRPabcdefghijklmnop123456")
 
 
 def test_unconfigured_run_is_skipped(db, make_runner, monkeypatch):
@@ -94,119 +86,6 @@ def test_discovery_resolves_channel_identity(db, make_runner):
     assert settings.effective_artist == "Test"  # falls back to channel name
 
 
-# --------------------------------------------------------------- Instagram
-def _enable_ig(monkeypatch, mode="automatic"):
-    monkeypatch.setattr(settings, "instagram_enabled", True)
-    monkeypatch.setattr(settings, "instagram_mode", mode)
-    monkeypatch.setattr(settings, "instagram_access_token", "IGQWRPtesttoken000000000000")
-
-
-def test_instagram_automatic_publish(db, make_runner, monkeypatch):
-    _enable_ig(monkeypatch)
-    ctx = make_runner()
-    rid = db.create_run("scheduled", dry_run=False)
-    assert ctx.runner.execute(rid) == "succeeded"
-    assert len(ctx.yt.uploads) == 1 and ctx.ig.published == ["c1"]
-    assert ctx.ig.containers[0]["uploaded"] and "Test Artist" in ctx.ig.containers[0]["caption"]
-    ig = db.upload_for_run(rid, "instagram")
-    assert ig["status"] == "success" and ig["permalink"].startswith("https://www.instagram.com/reel/")
-    assert settings.instagram_username == "test_ig"
-    # YouTube track-reuse rules are unaffected by the Instagram row
-    assert db.used_source_ids() == {"vid00000000"}
-    assert db.counts("2000-01-01")["instagram_published"] == 1
-
-
-def test_instagram_skipped_in_dry_run(db, make_runner, monkeypatch):
-    _enable_ig(monkeypatch)
-    ctx = make_runner()
-    rid = db.create_run("manual", dry_run=True)
-    assert ctx.runner.execute(rid) == "succeeded"
-    assert ctx.ig.containers == [] and db.upload_for_run(rid, "instagram") is None
-
-
-def test_instagram_approval_flow(db, make_runner, monkeypatch):
-    _enable_ig(monkeypatch, mode="approval")
-    ctx = make_runner()
-    rid = db.create_run("scheduled", dry_run=False)
-    assert ctx.runner.execute(rid) == "succeeded"
-    assert ctx.ig.containers == []
-    assert db.upload_for_run(rid, "instagram")["status"] == "pending_approval"
-    assert ctx.runner.approve_instagram(rid) == "published"
-    assert ctx.ig.published == ["c1"]
-    assert db.instagram_upload_for_source("vid00000000")["status"] == "success"
-    # A second approval cannot double-publish
-    ctx.runner.approve_instagram(rid)
-    assert ctx.ig.published == ["c1"]
-
-
-def test_instagram_failure_retry_reuses_youtube_upload_and_container(db, make_runner, monkeypatch):
-    _enable_ig(monkeypatch)
-    ctx = make_runner(ig=FakeInstagram(fail_publish_times=1))
-    r1 = db.create_run("manual", dry_run=False)
-    assert ctx.runner.execute(r1) == "failed"
-    assert len(ctx.yt.uploads) == 1  # YouTube succeeded before Instagram failed
-    assert db.upload_for_run(r1, "instagram")["status"] == "failed"
-
-    r2 = db.create_run("retry", dry_run=False, retry_of=r1)
-    assert ctx.runner.execute(r2) == "succeeded"
-    assert len(ctx.yt.uploads) == 1           # no duplicate YouTube upload
-    assert len(ctx.ig.containers) == 1        # finished container reused, no re-upload
-    assert ctx.ig.published == ["c1"]
-    st = {s["name"]: s["status"] for s in db.list_stages(r2)}
-    assert st["upload"] == "skipped" and st["instagram"] == "succeeded"
-
-
-def test_instagram_client_graph_flow(tmp_path):
-    video = tmp_path / "v.mp4"
-    video.write_bytes(b"x" * 2048)
-    seen = []
-
-    def handler(req: httpx.Request) -> httpx.Response:
-        seen.append(req)
-        url = str(req.url)
-        if req.url.host == "rupload.facebook.com":
-            assert "access_token" not in url
-            assert req.headers["authorization"] == "OAuth TOKEN123456789"
-            assert req.headers["file_size"] == "2048" and req.headers["offset"] == "0"
-            return httpx.Response(200, json={"success": True})
-        if url.startswith("https://graph.instagram.com/v23.0/me"):
-            return httpx.Response(200, json={"user_id": "1784", "username": "artist"})
-        if req.method == "POST" and url.split("?")[0].endswith("/1784/media"):
-            body = dict(httpx.QueryParams(req.content.decode()))
-            assert body["media_type"] == "REELS" and body["upload_type"] == "resumable"
-            return httpx.Response(200, json={"id": "C1"})
-        if "/C1" in url:
-            return httpx.Response(200, json={"status_code": "FINISHED"})
-        if url.split("?")[0].endswith("/1784/media_publish"):
-            return httpx.Response(200, json={"id": "M1"})
-        if "/M1" in url:
-            return httpx.Response(200, json={"permalink": "https://www.instagram.com/reel/abc/"})
-        return httpx.Response(404, json={"error": {"message": "unexpected " + url, "code": 100}})
-
-    ig = InstagramClient("TOKEN123456789", http=httpx.Client(transport=httpx.MockTransport(handler)), sleep=lambda s: None)
-    assert ig.account() == {"user_id": "1784", "username": "artist"}
-    c = ig.create_container("caption", True)
-    ig.upload_file(c, video)
-    ig.wait_until_ready(c)
-    assert ig.publish(c) == "M1"
-    assert ig.permalink("M1").endswith("/abc/")
-
-
-def test_instagram_client_errors(tmp_path):
-    calls = {"n": 0}
-
-    def handler(req):
-        calls["n"] += 1
-        if calls["n"] == 1:
-            return httpx.Response(500, json={"error": {"message": "boom", "code": 2, "is_transient": True}})
-        return httpx.Response(400, json={"error": {"message": "Invalid OAuth access token", "code": 190}})
-
-    ig = InstagramClient("T" * 20, user_id="1", http=httpx.Client(transport=httpx.MockTransport(handler)), sleep=lambda s: None)
-    with pytest.raises(InstagramError, match="invalid or expired"):
-        ig.account()
-    assert calls["n"] == 2  # transient error retried once
-
-
 # --------------------------------------------------------------------- API
 @pytest.fixture
 def client(db):
@@ -219,7 +98,7 @@ def client(db):
 def test_config_api_roundtrip(client, monkeypatch):
     monkeypatch.setattr(settings, "groq_api_key", "")
     cfg = client.get("/api/config").json()
-    assert {g["id"] for g in cfg["groups"]} >= {"channel", "ai", "instagram"}
+    assert {g["id"] for g in cfg["groups"]} >= {"channel", "ai"}
     r = client.put("/api/config", json={"values": {"groq_api_key": "gsk_qqqqqqqqqqqqqqqq4321",
                                                    "channel_url": "https://www.youtube.com/channel/UCabcdefghijklmnopqrstuv"}})
     assert r.status_code == 200, r.text
@@ -246,7 +125,3 @@ def test_client_secret_upload_validation(client):
     assert client.post("/api/youtube/client-secret", json={"content": ok}).status_code == 200
     assert oct(settings.google_client_secrets.stat().st_mode)[-3:] == "600"
     assert client.get("/api/status").json()["youtube_auth"]["client_secret_present"] is True
-
-
-def test_instagram_publish_endpoint_requires_setup(client):
-    assert client.post("/api/runs/1/instagram").status_code == 400

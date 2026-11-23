@@ -4,12 +4,11 @@ A local macOS app for **any musician with a YouTube channel**. It turns your mus
 and posts them:
 
 * **YouTube Shorts**: uploaded as **private**, on a daily schedule.
-* **Instagram Reels** (optional): published automatically, or after you approve each one.
 
 **An LLM (Groq, `openai/gpt-oss-120b`) makes the decisions:**
 * which of your videos to use
 * which 15–40 s section to cut
-* the titles, description, hashtags and Instagram caption
+* the title, description and hashtags
 
 A local dashboard shows every stage and every Claude decision as it happens.
 
@@ -22,7 +21,7 @@ YouTube Analytics┼─► Claude ranks & picks source ─► yt-dlp downloads O
 YouTube trends ──┘          ▲  (if the download fails, Claude picks the next one)
                             │
 librosa + ffprobe evidence ─┴─► Claude picks start/end ─► FFmpeg 1080×1920 render ─► ffprobe validation
-   ─► Claude metadata ─► private YouTube upload ─► privacy check ─► Instagram Reel (optional)
+   ─► Claude metadata ─► private YouTube upload ─► privacy check
 ```
 
 ## Quick start
@@ -36,7 +35,7 @@ Open **http://127.0.0.1:8000**. The first time, the app takes you to **Setup**:
 1. **YouTube channel**: paste your channel URL (`https://www.youtube.com/@yourhandle`) and click **Verify channel**.
 2. **AI model**: paste your Groq API key (from console.groq.com → API Keys) and click **Test API key**.
 3. Click **Save settings**, then **Run now**. The first runs are dry-runs: everything happens except uploading.
-4. Optional: connect YouTube (needed for analytics and uploads) and Instagram, as described below.
+4. Optional: connect YouTube (needed for analytics and uploads), as described below.
 5. When you're happy with the dry-runs, turn **Dry-run** off under **Controls**.
 
 `run.sh` creates `.venv` if needed, checks FFmpeg, and starts the backend and scheduler as one process. It runs
@@ -46,13 +45,13 @@ until you press **Ctrl+C**. To keep it running, leave the terminal open (and the
 * macOS with Python 3.11+
 * FFmpeg + ffprobe. If they're missing: `brew install ffmpeg`
 * A Groq API key (free tier available at console.groq.com)
-* Optional: a Google Cloud OAuth client (YouTube) and an Instagram professional account
+* Optional: a Google Cloud OAuth client (YouTube)
 
 ## Where your settings are stored
 | What | Where | Survives restart |
 |---|---|---|
-| Channel, branding, schedule, limits, Instagram options | SQLite `data/automation.sqlite3` | ✓ |
-| Groq key, YouTube API key, Instagram token | **macOS Keychain** (service `music-shorts-automation`); falls back to `data/secrets.json` (chmod 600) if the Keychain isn't available | ✓ |
+| Channel, schedule, limits | SQLite `data/automation.sqlite3` | ✓ |
+| Groq key, YouTube API key | **macOS Keychain** (service `music-shorts-automation`); falls back to `data/secrets.json` (chmod 600) if the Keychain isn't available | ✓ |
 | Google OAuth client + refresh token | `credentials/client_secret.json`, `credentials/token.json` (chmod 600) | ✓ |
 
 The dashboard never displays saved secrets. It only shows whether a secret is set and its last 4 characters.
@@ -71,43 +70,9 @@ The refresh token is stored and refreshed automatically. If the connected accoun
 uploads are refused. There's also a command-line option: `.venv/bin/python scripts/authorize_youtube.py`.
 Optionally, add a **YouTube Data API key** for public data such as trends.
 
-## Connecting Instagram (Reels)
-> ⚠️ **Instagram has no private or draft upload.** A published Reel is visible on your account straight away.
-> Instagram is **off by default** and is never used during dry-runs. Choose **approval** mode to review each Reel
-> and click *Publish to Instagram* yourself, or **automatic** to publish right after each YouTube upload.
-
-You need an Instagram **professional account** (Business or Creator) and a Meta app:
-
-1. At developers.facebook.com, create an app and add the **Instagram** product
-   (*API setup with Instagram login*).
-2. Add your Instagram account as a tester and generate a **long-lived access token** with these permissions:
-   * `instagram_business_basic`
-   * `instagram_business_content_publish`
-3. In the dashboard, go to **Setup → Instagram Reels**:
-   1. Paste the token and click **Test Instagram**. Your user ID and username are detected automatically.
-   2. Pick a mode and turn on **Publish Reels to Instagram**.
-   3. Save.
-
-Tokens from Instagram Login (`graph.instagram.com`) are **refreshed automatically** every 7 days, so they don't
-reach the 60-day expiry. If your token comes from Facebook Login (an Instagram account linked to a Facebook Page),
-set the API host to `graph.facebook.com` and enter your Instagram user ID.
-
-How the upload works: the app creates a `REELS` container with `upload_type=resumable` and uploads the MP4 straight
-from your Mac to `rupload.facebook.com`, so no public hosting is needed. It then waits until Instagram finishes
-processing, publishes, and records the permalink. Before publishing it checks your publishing quota. Claude writes
-the Instagram caption alongside the YouTube metadata.
-
 ## Dashboard
-| Section | What it shows |
-|---|---|
-| Overview | Status (Running / Paused / Idle / Error / Setup required), next slot, uploads, Instagram Reels, failed runs, latest track, live progress |
-| Live Activity | Timeline of all 12 stages with timestamps, durations, status, details and errors (live over SSE) |
-| Claude Decisions | **Evidence limitations**; every candidate with Claude's rank, score and reasoning; the selected source; the clip over a loudness map, with the alternatives considered and the frames Claude saw; metadata; analytics and trend evidence; raw JSON |
-| Video Preview | Playable Short, timestamps, resolution, codecs, ffprobe checks, metadata, and an **Instagram card** (caption, status, *Publish to Instagram*) |
-| Upload History | Searchable list of YouTube and Instagram uploads (and, optionally, dry-runs) |
-| Logs | Persistent logs, filterable by date, run, level and text; streamed live |
-| Controls | Pause/resume, run now, retry failed run, dry-run toggle, output files, config summary |
-| Setup | Every setting, with connection tests, saved permanently |
+* **Home:** status, the latest Short with a player, history, and an activity log.
+* **Settings:** upload on/off, the daily schedule, and your channel, keys and limits. Everything is saved permanently.
 
 ## How decisions are made
 **Source selection (model).** Python lists your channel's uploads with yt-dlp **metadata only**. It filters them
@@ -133,15 +98,14 @@ It returns start/end times with its reasoning and the alternatives it considered
 15–40 s long and inside the track, and FFmpeg trims at exactly those timestamps.
 
 **Metadata (model).** 3–5 title options and a recommended title, a description, hashtags (`#Shorts` is added if
-missing), an Instagram caption, and a strategy note. Everything is checked against a schema and the rules above.
+missing), and a strategy note. Everything is checked against a schema and the rules above.
 
 Every decision call uses the model you set (default `openai/gpt-oss-120b` on Groq) with
 `reasoning_effort` set from Setup and a `json_schema` response format. The model reads text only, so still frames
 are not sent; the dashboard lists that as an evidence limitation.
 
 ## Rendering
-* **Format:** 1080×1920, 30 fps, H.264/AAC, MP4, `+faststart`. This meets both YouTube Shorts and Instagram Reels
-  requirements.
+* **Format:** 1080×1920, 30 fps, H.264/AAC, MP4, `+faststart`. This meets YouTube Shorts requirements.
 * **Look:** the original video, centre-cropped to 9:16. No text, visualizer or overlays are added; the audio gets a
   short fade in and out.
 
@@ -153,11 +117,7 @@ are not sent; the dashboard lists that as an evidence limitation.
   * always `privacyStatus=private`, never `publishAt`, and verified after upload
   * resumable, with backoff, and tagged per source so the same source is never uploaded twice
   * capped at the daily upload limit
-* **Instagram:**
-  * a source is never published twice
-  * if publishing fails, **Retry** skips the YouTube upload that already succeeded and reuses Instagram's
-    already-processed container
-* **Logs:** rotating, with secrets (Groq, Google and Instagram tokens) scrubbed from every line.
+* **Logs:** rotating, with secrets (Groq and Google tokens) scrubbed from every line.
 * **Notifications:** macOS notifications appear only for failures or when you need to act.
 * **Network:** the server binds to `127.0.0.1` only, and requests from other hosts are rejected.
 
@@ -165,12 +125,11 @@ are not sent; the dashboard lists that as an evidence limitation.
 ```bash
 .venv/bin/python -m pytest -q
 ```
-Groq, YouTube, Instagram and yt-dlp are all mocked, and secrets use a temporary file store, never your
+Groq, YouTube and yt-dlp are all mocked, and secrets use a temporary file store, never your
 Keychain. FFmpeg and librosa run for real on a synthetic clip. The tests cover:
 * the full pipeline, download-failure re-selection and clip repair
 * private-only uploads, track reuse and daily limits
 * Setup persistence across restarts, validation and secret masking
-* Instagram: automatic, approval, failure + retry, and the Graph API request flow
 * the scheduler and the API
 
 ## Rights

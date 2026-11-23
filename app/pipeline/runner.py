@@ -22,7 +22,7 @@ from ..db import Database
 from ..events import EventBus
 from ..logging_setup import current_run, current_stage
 from ..system import notify
-from . import analysis, decisions, instagram, render, sources
+from . import analysis, decisions, render, sources
 from .claude_client import ClaudeClient, ClaudeError
 from .youtube_api import YouTubeAuthError, YouTubeService
 
@@ -40,7 +40,6 @@ STAGES: list[tuple[str, str]] = [
     ("metadata", "Claude metadata generation"),
     ("upload", "YouTube upload"),
     ("privacy", "Privacy verification"),
-    ("instagram", "Instagram Reel publish"),
 ]
 STAGE_INDEX = {name: i for i, (name, _) in enumerate(STAGES)}
 LABELS = dict(STAGES)
@@ -52,10 +51,6 @@ class SkipRun(Exception):
     def __init__(self, reason: str, needs_attention: bool = False):
         super().__init__(reason)
         self.needs_attention = needs_attention
-
-
-class InstagramSkip(Exception):
-    """Instagram is skipped for this run, without affecting the YouTube result."""
 
 
 class Cancelled(Exception):
@@ -74,7 +69,6 @@ class Deps:
     list_channel_videos: Callable = sources.list_channel_videos
     video_metadata: Callable = sources.video_metadata
     download_video: Callable = sources.download_video
-    instagram_factory: Callable[[], "instagram.InstagramClient"] = instagram.client_from_settings
     notify: Callable = notify
 
 
@@ -455,7 +449,6 @@ class PipelineRunner:
                 "channel_top_titles": _top_titles(candidates, analytics),
                 "channel": {"handle": settings.effective_handle, "url": settings.channel_url,
                             "name": settings.channel_title},
-                "instagram": {"enabled": settings.instagram_enabled, "username": settings.instagram_username},
                 "limitations": limitations,
             }
             meta, mraw, musage = decisions.generate_metadata(self.deps.claude, meta_evidence)
@@ -476,8 +469,6 @@ class PipelineRunner:
                 st.skip("Dry-run mode: nothing uploaded")
             with self.stage(run_id, "privacy") as st:
                 st.skip("Dry-run mode: no upload to verify")
-            with self.stage(run_id, "instagram") as st:
-                st.skip("Dry-run mode: nothing published")
             return
 
         if prior_youtube_id:
@@ -487,7 +478,6 @@ class PipelineRunner:
             with self.stage(run_id, "privacy") as st:
                 st.skip("Verified by the original run")
             self.db.update_run(run_id, youtube_video_id=prior_youtube_id)
-            self._instagram_stage(run_id, source_id, track_title, out_path, metadata)
             return
 
         with self.stage(run_id, "upload") as st:
@@ -543,130 +533,6 @@ class PipelineRunner:
                 if res2.get("privacyStatus") != "private":
                     raise StageFailed(f"Video {video_id} is {res2.get('privacyStatus')}, could not force private")
             self.db.update_upload(self.db.upload_for_run(run_id)["id"], privacy_status=res.get("privacyStatus", "private"))
-
-        self._instagram_stage(run_id, source_id, track_title, out_path, metadata)
-
-    # ------------------------------------------------------------- instagram
-    def _instagram_stage(self, run_id: int, source_id: str, track_title: str, out_path: Path, metadata: dict,
-                         approved: bool = False) -> None:
-        with self.stage(run_id, "instagram") as st:
-            if not settings.instagram_enabled:
-                st.skip("Instagram publishing is turned off (Setup → Instagram Reels)")
-                return
-            if not settings.instagram_access_token:
-                st.skip("No Instagram access token configured")
-                return
-            existing = self.db.instagram_upload_for_source(source_id)
-            if existing and existing["status"] == "success":
-                st.skip(f"Already published to Instagram: {existing.get('permalink') or existing.get('media_id')}")
-                return
-            if settings.instagram_mode == "approval" and not approved:
-                if not existing or existing["status"] != "pending_approval":
-                    self.db.create_upload(run_id, source_id, track_title, metadata.get("recommended_title", ""),
-                                          platform="instagram", status="pending_approval")
-                st.skip("Awaiting your approval — use “Publish to Instagram” in Video Preview")
-                self.bus.publish("status")
-                return
-            try:
-                st.details.update(self._publish_instagram(run_id, source_id, track_title, out_path, metadata, existing))
-            except InstagramSkip as e:
-                st.skip(str(e))
-
-    def _publish_instagram(self, run_id: int, source_id: str, track_title: str, out_path: Path, metadata: dict,
-                           existing: dict | None) -> dict:
-        ig = self.deps.instagram_factory()
-        self._maybe_refresh_instagram_token(ig)
-        acct = ig.account()
-        if self.store and (acct.get("username") != settings.instagram_username):
-            self.store.set_internal("instagram_username", acct.get("username") or "")
-        try:
-            quota = ig.publishing_quota()
-            if quota.get("limit") and quota.get("used") is not None and quota["used"] >= quota["limit"]:
-                raise InstagramSkip(f"Instagram publishing limit reached ({quota['used']}/{quota['limit']} in 24h)")
-        except instagram.InstagramError as e:
-            quota = {"error": str(e)[:200]}
-
-        reuse = existing if existing and existing["status"] in ("uploading", "pending_approval", "failed") else None
-        if reuse:
-            row_id = reuse["id"]
-            if reuse["run_id"] != run_id:
-                row_id = self.db.create_upload(run_id, source_id, track_title, metadata.get("recommended_title", ""),
-                                               platform="instagram")
-                if reuse.get("container_id"):
-                    self.db.update_upload(row_id, container_id=reuse["container_id"])
-                if reuse["status"] == "pending_approval":
-                    self.db.update_upload(reuse["id"], status="superseded")
-            container = reuse.get("container_id")
-        else:
-            row_id = self.db.create_upload(run_id, source_id, track_title, metadata.get("recommended_title", ""),
-                                           platform="instagram")
-            container = None
-        self.db.update_upload(row_id, status="uploading", error=None)
-
-        caption = instagram.build_caption(metadata)
-        try:
-            if container:
-                code = ig.container_status(container).get("status_code")
-                if code in ("FINISHED", "IN_PROGRESS"):
-                    log.info("Reusing Instagram container %s (%s) from an earlier attempt", container, code)
-                else:
-                    container = None
-            if not container:
-                container = ig.create_container(caption, settings.instagram_share_to_feed)
-                self.db.update_upload(row_id, container_id=container)
-                log.info("Uploading Reel to Instagram (container %s)", container)
-                ig.upload_file(container, out_path)
-            ig.wait_until_ready(container, cancel_check=self.stop_event.is_set)
-            media_id = ig.publish(container)
-        except Exception as e:
-            self.db.update_upload(row_id, status="failed", error=str(e)[:1000])
-            raise
-        permalink = ig.permalink(media_id)
-        self.db.update_upload(row_id, status="success", media_id=media_id, permalink=permalink, uploaded_at=_now())
-        log.info("Published Instagram Reel %s %s", media_id, permalink or "")
-        return {"instagram_media_id": media_id, "permalink": permalink, "account": acct.get("username"),
-                "share_to_feed": settings.instagram_share_to_feed, "quota": quota}
-
-    def _maybe_refresh_instagram_token(self, ig) -> None:
-        if settings.instagram_api_host != "graph.instagram.com" or not self.store:
-            return
-        last = self.db.get_setting("instagram_token_refreshed_at")
-        if last and (datetime.utcnow() - datetime.fromisoformat(last)).days < 7:
-            return
-        try:
-            data = ig.refresh_token()
-        except instagram.InstagramError as e:
-            log.warning("Instagram token refresh failed: %s", e)
-            return
-        if data and data.get("access_token"):
-            self.store.secrets.set("instagram_access_token", data["access_token"])
-            settings.instagram_access_token = data["access_token"]
-            self.db.set_setting("instagram_token_refreshed_at", datetime.utcnow().isoformat())
-            log.info("Instagram access token refreshed (valid ~%d days)", int(data.get("expires_in", 0)) // 86400)
-
-    def approve_instagram(self, run_id: int) -> str:
-        """Publish a finished run's Short to Instagram after the user approves it."""
-        current_run.set(run_id)
-        try:
-            run = self.db.get_run(run_id)
-            if not run or run["dry_run"] or run["status"] != "succeeded":
-                raise StageFailed("Only successful non-dry-run runs can be published to Instagram")
-            if not run.get("output_path") or not Path(run["output_path"]).exists() or not run.get("metadata"):
-                raise StageFailed("The rendered Short or its metadata is missing")
-            self._instagram_stage(run_id, run["source_video_id"], run["track_title"], Path(run["output_path"]),
-                                  run["metadata"], approved=True)
-            return "published"
-        except (SkipRun, InstagramSkip) as e:
-            log.warning("Instagram publish skipped: %s", e)
-            return f"skipped: {e}"
-        except Exception as e:
-            log.error("Instagram publish failed for run #%d: %s", run_id, e)
-            self.deps.notify("Instagram publish failed", f"Run #{run_id}: {str(e)[:180]}")
-            return f"failed: {e}"
-        finally:
-            self.db.update_run(run_id, current_stage=None, progress=1.0)
-            self._emit_run(run_id)
-            current_run.set(None)
 
     # --------------------------------------------------------------- helpers
     def _public_yt(self) -> YouTubeService | None:

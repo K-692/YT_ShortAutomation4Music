@@ -88,16 +88,6 @@ class Settings:
     render_preset: str = field(default_factory=lambda: _str("FFMPEG_PRESET", "medium"))
     visualizer_style: str = field(default_factory=lambda: _str("VISUALIZER_STYLE", "waves"))  # waves | bars
 
-    # --- Instagram (Reels via the Instagram Graph API) ------------------------
-    instagram_enabled: bool = field(default_factory=lambda: _bool("INSTAGRAM_ENABLED", False))
-    instagram_mode: str = field(default_factory=lambda: _str("INSTAGRAM_MODE", "automatic"))  # automatic | approval
-    instagram_access_token: str = field(default_factory=lambda: _str("INSTAGRAM_ACCESS_TOKEN"))
-    instagram_user_id: str = field(default_factory=lambda: _str("INSTAGRAM_USER_ID"))
-    instagram_username: str = field(default_factory=lambda: _str("INSTAGRAM_USERNAME"))  # resolved automatically
-    instagram_api_host: str = field(default_factory=lambda: _str("INSTAGRAM_API_HOST", "graph.instagram.com"))
-    instagram_api_version: str = field(default_factory=lambda: _str("INSTAGRAM_API_VERSION", "v23.0"))
-    instagram_share_to_feed: bool = field(default_factory=lambda: _bool("INSTAGRAM_SHARE_TO_FEED", True))
-
     # --- Scheduler ------------------------------------------------------------
     timezone: str = field(default_factory=lambda: _str("TIMEZONE", "Asia/Kolkata"))
     slots: list[str] = field(default_factory=lambda: [s.strip() for s in _str("SCHEDULE_SLOTS", "11:00,19:00").split(",") if s.strip()])
@@ -149,12 +139,8 @@ class Settings:
         m = re.search(r"youtube\.com/(@[\w.\-]+)", self.channel_url or "")
         return m.group(1) if m else (self.channel_title or "")
 
-    @property
-    def instagram_ready(self) -> bool:
-        return bool(self.instagram_enabled and self.instagram_access_token)
-
     def secret_values(self) -> list[str]:
-        vals = [self.groq_api_key, self.youtube_api_key, self.instagram_access_token]
+        vals = [self.groq_api_key, self.youtube_api_key]
         return [v for v in vals if v and len(v) >= 6]
 
     def public_summary(self) -> dict:
@@ -171,10 +157,6 @@ class Settings:
             "artist": self.effective_artist,
             "handle": self.effective_handle,
             "configured": self.is_configured,
-            "instagram_enabled": self.instagram_enabled,
-            "instagram_mode": self.instagram_mode,
-            "instagram_token_set": bool(self.instagram_access_token),
-            "instagram_username": self.instagram_username,
             "timezone": self.timezone,
             "slots": self.slots,
             "trend_regions": self.trend_regions,

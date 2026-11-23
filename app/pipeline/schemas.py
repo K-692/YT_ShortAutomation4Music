@@ -61,7 +61,6 @@ class MetadataResult(BaseModel):
     recommended_title: str
     description: str
     hashtags: list[str]
-    instagram_caption: str
     strategy_explanation: str
 
     @field_validator("hashtags")

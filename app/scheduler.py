@@ -181,17 +181,6 @@ class Manager:
             except (asyncio.TimeoutError, asyncio.CancelledError):
                 log.error("Active run did not stop in time")
 
-    async def approve_instagram(self, run_id: int) -> tuple[bool, str]:
-        if self.busy:
-            return False, "Wait for the current pipeline run to finish"
-        upload = self.db.upload_for_run(run_id, "instagram")
-        if upload and upload["status"] in ("success", "uploading"):
-            return False, f"Instagram upload already {upload['status']}"
-        async with self._run_lock:
-            self._task = asyncio.create_task(asyncio.to_thread(self.runner.approve_instagram, run_id),
-                                             name=f"instagram-{run_id}")
-        return True, "Publishing to Instagram…"
-
     def next_run(self) -> str | None:
         if self.paused or not settings.is_configured:
             return None

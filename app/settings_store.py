@@ -43,7 +43,6 @@ GROUPS = [
     ("channel", "YouTube channel"),
     ("ai", "AI model (Groq)"),
     ("youtube", "YouTube API access"),
-    ("instagram", "Instagram Reels"),
     ("branding", "Video"),
     ("schedule", "Schedule & limits"),
     ("pipeline", "Source selection"),
@@ -64,19 +63,6 @@ FIELDS: list[Field] = [
           "Used for public data (trends, video stats). If empty, the OAuth connection is used."),
     Field("trend_regions", "Trend regions", "youtube", "list", "Comma-separated ISO country codes, e.g. IN,US,GB.", placeholder="US"),
 
-    Field("instagram_enabled", "Publish Reels to Instagram", "instagram", "bool",
-          "Instagram has NO private/draft upload: published Reels are visible on your account immediately."),
-    Field("instagram_mode", "Publishing mode", "instagram", "select",
-          "automatic = publish right after each run; approval = wait for you to click Publish in Video Preview.",
-          options=["automatic", "approval"]),
-    Field("instagram_access_token", "Instagram access token", "instagram", "secret",
-          "Long-lived token for an Instagram professional (Business/Creator) account with the instagram_business_content_publish permission."),
-    Field("instagram_user_id", "Instagram user ID", "instagram", help="Leave empty to detect it from the token."),
-    Field("instagram_api_host", "API host", "instagram", "select",
-          "graph.instagram.com for Instagram Login tokens; graph.facebook.com for Facebook Login (Page-linked) tokens.",
-          options=["graph.instagram.com", "graph.facebook.com"]),
-    Field("instagram_api_version", "Graph API version", "instagram", placeholder="v23.0"),
-    Field("instagram_share_to_feed", "Also show Reel in the profile grid", "instagram", "bool"),
 
     Field("render_preset", "Encoder preset", "branding", "select", options=["veryfast", "fast", "medium", "slow"]),
 
@@ -94,7 +80,7 @@ FIELDS: list[Field] = [
 ]
 BY_KEY = {f.key: f for f in FIELDS}
 # Values resolved automatically (not shown as inputs, but persisted).
-INTERNAL_KEYS = {"channel_id": "str", "channel_title": "str", "instagram_username": "str"}
+INTERNAL_KEYS = {"channel_id": "str", "channel_title": "str"}
 
 
 class SettingsError(ValueError):
@@ -204,8 +190,6 @@ def _validate(key: str, value: Any) -> Any:
         for v in value:
             if not re.fullmatch(r"[A-Z]{2}", v):
                 raise SettingsError(f"Invalid region code {v!r}")
-    if key == "instagram_api_version" and value and not re.fullmatch(r"v\d+\.\d+", value):
-        raise SettingsError("Graph API version must look like v23.0")
     if key == "groq_model" and value and not re.fullmatch(r"[\w.\-]+", value):
         raise SettingsError("Invalid model ID")
     if key == "groq_api_key" and value and not value.startswith("gsk_"):
@@ -276,8 +260,6 @@ class SettingsStore:
         hi = parsed.get("max_source_seconds", settings.max_source_seconds)
         if lo >= hi:
             raise SettingsError("Min source length must be shorter than max source length")
-        if parsed.get("instagram_enabled") and not (parsed.get("instagram_access_token") or settings.instagram_access_token):
-            raise SettingsError("Add an Instagram access token before enabling Instagram publishing")
 
         changed = []
         for key, v in parsed.items():
@@ -290,8 +272,6 @@ class SettingsStore:
                 # A different channel invalidates resolved identity.
                 self.set_internal("channel_id", "")
                 self.set_internal("channel_title", "")
-            if key == "instagram_access_token":
-                self.set_internal("instagram_username", "")
             setattr(settings, key, self._to_attr(key, v))
             changed.append(key)
         if changed:

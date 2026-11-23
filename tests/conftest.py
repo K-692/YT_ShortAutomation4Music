@@ -25,12 +25,6 @@ def isolated_settings(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "channel_title", "")
     monkeypatch.setattr(settings, "artist_name", "")
     monkeypatch.setattr(settings, "brand_handle", "")
-    monkeypatch.setattr(settings, "instagram_enabled", False)
-    monkeypatch.setattr(settings, "instagram_mode", "automatic")
-    monkeypatch.setattr(settings, "instagram_access_token", "")
-    monkeypatch.setattr(settings, "instagram_user_id", "")
-    monkeypatch.setattr(settings, "instagram_username", "")
-    monkeypatch.setattr(settings, "instagram_api_host", "graph.instagram.com")
     monkeypatch.setattr(settings, "exclude_video_ids", set())
     monkeypatch.setattr(settings, "timezone", "Asia/Kolkata")
     monkeypatch.setattr(settings, "slots", ["11:00", "19:00"])
@@ -122,55 +116,12 @@ class FakeGroq:
                 "reasoning": "High onset density and loudness.", "why_better_than_alternatives": "Others are quieter.",
                 "alternatives_considered": [{"start_seconds": 0, "end_seconds": 20, "why_not_chosen": "Intro"}],
                 "confidence": 0.7, "evidence_limitations": ["Did not hear the audio."]})
-        if "Reels metadata" in system:
+        if "Shorts metadata" in system:
             return self._reply({
                 "title_options": ["Title A", "Title B", "Title C"], "recommended_title": "Title B",
                 "description": "Full track on the channel.", "hashtags": ["music", "#testartist", "#remix"],
-                "instagram_caption": "Hook line 🎧\nTrack by Test Artist — full track on YouTube.\n#music #reels",
                 "strategy_explanation": "Keyword-led titles."})
         raise AssertionError(f"Unexpected prompt: {system[:80]} / {first_text[:80]}")
-
-
-# --------------------------------------------------------- fake Instagram API
-class FakeInstagram:
-    def __init__(self, fail_publish_times=0):
-        self.containers: list[dict] = []
-        self.published: list[str] = []
-        self.fail_publish_times = fail_publish_times
-
-    def account(self):
-        return {"user_id": "17841400000000000", "username": "test_ig"}
-
-    def refresh_token(self):
-        return None
-
-    def publishing_quota(self):
-        return {"used": 0, "limit": 50}
-
-    def create_container(self, caption, share_to_feed=True):
-        self.containers.append({"caption": caption, "share_to_feed": share_to_feed, "uploaded": False})
-        return f"c{len(self.containers)}"
-
-    def upload_file(self, container_id, path):
-        assert path.exists()
-        self.containers[int(container_id[1:]) - 1]["uploaded"] = True
-
-    def container_status(self, container_id):
-        return {"status_code": "FINISHED"}
-
-    def wait_until_ready(self, container_id, **kw):
-        return None
-
-    def publish(self, container_id):
-        if self.fail_publish_times:
-            self.fail_publish_times -= 1
-            from app.pipeline.instagram import InstagramError
-            raise InstagramError("Instagram API error: temporary (code 2)")
-        self.published.append(container_id)
-        return f"media{len(self.published)}"
-
-    def permalink(self, media_id):
-        return f"https://www.instagram.com/reel/{media_id}/"
 
 
 # ---------------------------------------------------------- fake YouTube API
@@ -218,12 +169,11 @@ def make_listing(n=3, durations=None):
 
 @pytest.fixture
 def make_runner(db, synthetic_video):
-    def factory(claude=None, youtube=None, listing=None, fail_downloads=(), with_captions=True, ig=None):
+    def factory(claude=None, youtube=None, listing=None, fail_downloads=(), with_captions=True):
         from app.pipeline.claude_client import ClaudeClient
 
         fake_claude = claude or FakeGroq()
         fake_yt = youtube or FakeYouTube()
-        fake_ig = ig or FakeInstagram()
         downloads: list[str] = []
         notifications: list[tuple] = []
 
@@ -245,11 +195,11 @@ def make_runner(db, synthetic_video):
                     list_channel_videos=lambda url, scan_limit=150: listing or make_listing(),
                     video_metadata=lambda vid: {"description": "d", "upload_date": "2025-01-01", "channel_id": CHANNEL_ID,
                                                 "tags": ["music"], "view_count": 5},
-                    download_video=download, instagram_factory=lambda: fake_ig,
+                    download_video=download,
                     notify=lambda t, m: notifications.append((t, m)))
         runner = PipelineRunner(db, EventBus(), deps)
         from app.settings_store import SettingsStore
         runner.store = SettingsStore(db)
-        return SimpleNamespace(runner=runner, claude=fake_claude, yt=fake_yt, ig=fake_ig, downloads=downloads,
+        return SimpleNamespace(runner=runner, claude=fake_claude, yt=fake_yt, downloads=downloads,
                                notifications=notifications)
     return factory

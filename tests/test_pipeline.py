@@ -20,7 +20,7 @@ def test_dry_run_end_to_end(db, make_runner):
     run = db.get_run(run_id)
     st = stage_status(db, run_id)
     assert st["source_selection"] == st["clip_selection"] == st["metadata"] == st["render"] == "succeeded"
-    assert st["upload"] == "skipped" and st["privacy"] == "skipped" and st["instagram"] == "skipped"
+    assert st["upload"] == "skipped" and st["privacy"] == "skipped"
     assert st["analytics"] == "skipped" and st["trends"] == "skipped"  # no credentials → honest skip
     assert ctx.yt.uploads == []  # dry-run never uploads
     assert ctx.downloads == ["vid00000000"]  # only Claude's pick was downloaded

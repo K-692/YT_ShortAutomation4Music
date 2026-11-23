@@ -115,7 +115,7 @@ MIGRATIONS: list[str] = [
         value TEXT NOT NULL
     );
     """,
-    # v2 — multi-platform uploads (YouTube + Instagram)
+    # v2 — upload platform column (kept for existing databases)
     """
     ALTER TABLE uploads ADD COLUMN platform TEXT NOT NULL DEFAULT 'youtube';
     ALTER TABLE uploads ADD COLUMN container_id TEXT;
@@ -259,8 +259,6 @@ class Database:
                 "total_uploads": q("SELECT COUNT(*) FROM uploads WHERE platform='youtube' AND status='success'"),
                 "uploads_today": q("SELECT COUNT(*) FROM uploads WHERE platform='youtube' AND status='success'"
                                    " AND uploaded_at>=?", day_start_utc),
-                "instagram_published": q("SELECT COUNT(*) FROM uploads WHERE platform='instagram' AND status='success'"),
-                "instagram_pending": q("SELECT COUNT(*) FROM uploads WHERE platform='instagram' AND status='pending_approval'"),
                 "failed_runs": q("SELECT COUNT(*) FROM runs WHERE status='failed'"),
                 "dry_runs_completed": q("SELECT COUNT(*) FROM runs WHERE status='succeeded' AND dry_run=1"),
                 "runs_today": q("SELECT COUNT(*) FROM runs WHERE created_at>=? AND status!='skipped'", day_start_utc),
@@ -353,7 +351,7 @@ class Database:
 
     def create_upload(self, run_id: int, source_video_id: str, track_title: str, title: str,
                       platform: str = "youtube", status: str = "uploading") -> int:
-        privacy = "private" if platform == "youtube" else "public (Instagram has no private upload)"
+        privacy = "private"
         with self.tx() as conn:
             cur = conn.execute(
                 "INSERT INTO uploads(run_id,source_video_id,track_title,title,status,created_at,privacy_status,platform)"
@@ -361,19 +359,6 @@ class Database:
                 (run_id, source_video_id, track_title, title, status, utcnow(), privacy, platform),
             )
             return cur.lastrowid
-
-    def instagram_upload_for_source(self, source_video_id: str) -> dict | None:
-        """Most relevant Instagram record for a source: published first, then in-progress."""
-        with self.connect() as conn:
-            return _row(conn.execute(
-                "SELECT * FROM uploads WHERE platform='instagram' AND source_video_id=?"
-                " ORDER BY CASE status WHEN 'success' THEN 0 WHEN 'uploading' THEN 1 WHEN 'pending_approval' THEN 2 ELSE 3 END,"
-                " id DESC LIMIT 1", (source_video_id,)).fetchone())
-
-    def instagram_published_today(self, day_start_utc: str) -> int:
-        with self.connect() as conn:
-            return conn.execute("SELECT COUNT(*) FROM uploads WHERE platform='instagram' AND status='success'"
-                                " AND uploaded_at>=?", (day_start_utc,)).fetchone()[0]
 
     def update_upload(self, upload_id: int, **fields: Any) -> None:
         cols = ", ".join(f"{k}=?" for k in fields)

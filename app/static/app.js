@@ -126,7 +126,6 @@ function renderShort(d) {
       <div>Clip</div><div>${r.clip_start != null ? `${fmtSec(r.clip_start)} – ${fmtSec(r.clip_end)} (${Math.round(r.clip_end - r.clip_start)} s)` : "—"}</div>
       <div>Source</div><div>${r.source_video_id ? `<a target="_blank" rel="noopener" href="https://www.youtube.com/watch?v=${encodeURIComponent(r.source_video_id)}">Watch original</a>` : "—"}</div>
       <div>YouTube</div><div>${upload}</div>
-      ${instagramRow(d)}
     </div>
     ${m?.hashtags?.length ? `<div class="tags">${m.hashtags.map((h) => `<span class="tag">${esc(h)}</span>`).join("")}</div>` : ""}
     ${src || clip || m ? `<details class="more"><summary>Why these choices</summary><div class="reason">
@@ -135,26 +134,6 @@ function renderShort(d) {
       ${m ? `<b>Description</b><span style="white-space:pre-wrap">${esc(m.description)}</span>` : ""}
       ${r.evidence_limitations?.length ? `<b>Limits</b>${r.evidence_limitations.map(esc).join(" ")}` : ""}
     </div></details>` : ""}`;
-
-  const ig = $("#btn-ig");
-  if (ig) ig.addEventListener("click", async () => {
-    if (!confirm("Publish this Reel to Instagram now? It will be public on your account.")) return;
-    ig.disabled = true;
-    try { toast((await api(`/api/runs/${r.id}/instagram`, { method: "POST" })).message); }
-    catch (e) { toast(e.message, true); ig.disabled = false; }
-  });
-}
-
-function instagramRow(d) {
-  const cfg = state.status?.config || {}, r = d.run, ig = d.instagram;
-  if (!cfg.instagram_enabled) return "";
-  let v;
-  if (r.dry_run) v = "Not published (test mode)";
-  else if (ig?.status === "success") v = ig.permalink ? `<a target="_blank" rel="noopener" href="${esc(ig.permalink)}">View Reel</a>` : "Published";
-  else if (ig?.status === "uploading") v = "Publishing…";
-  else if (r.status === "succeeded" && r.output_path) v = `<button class="btn small" id="btn-ig">Publish to Instagram</button>${ig?.status === "failed" ? ` <span class="bad">${esc(ig.error || "failed")}</span>` : ""}`;
-  else v = "—";
-  return `<div>Instagram</div><div>${v}</div>`;
 }
 
 /* -------------------------------------------------------------------- log */
@@ -235,12 +214,11 @@ const GROUP_HINT = {
   channel: "Your YouTube channel. Only your own uploads are used.",
   ai: "Chooses the track, the clip and the title. The key is stored in the macOS Keychain.",
   youtube: "Needed to upload. In Google Cloud, enable YouTube Data API v3 and YouTube Analytics API, create a “Desktop app” OAuth client, then upload its JSON here.",
-  instagram: "Optional. Instagram has no private uploads — published Reels are public.",
   branding: "",
   schedule: "",
   pipeline: "",
 };
-const TESTS = { channel: ["channel", "Verify"], ai: ["groq", "Test key"], instagram: ["instagram", "Test"] };
+const TESTS = { channel: ["channel", "Verify"], ai: ["groq", "Test key"] };
 
 async function loadSetup() {
   const cfg = await api("/api/config");
@@ -269,7 +247,6 @@ function renderSetup(cfg) {
     if (!fields.length && g.id !== "youtube") return "";
     let extra = "";
     if (g.id === "channel" && r.channel_title) extra = `<span class="ok">✓ ${esc(r.channel_title)}</span>`;
-    if (g.id === "instagram" && r.instagram_username) extra = `<span class="ok">✓ @${esc(r.instagram_username)}</span>`;
     const test = TESTS[g.id];
     return `<div class="card" data-group="${g.id}"><h3>${esc(g.label)}</h3>
       ${GROUP_HINT[g.id] ? `<div class="hint" style="margin:-6px 0 14px">${esc(GROUP_HINT[g.id])}</div>` : ""}
@@ -338,7 +315,6 @@ function bindSetup() {
 async function saveSetup(quiet) {
   const changes = { ...setup.dirty };
   if (!Object.keys(changes).length) { if (!quiet) toast("Nothing to save"); return true; }
-  if (changes.instagram_enabled === true && !confirm("Turn on Instagram? Instagram has no private upload — Reels will be public.")) return false;
   try {
     const res = await api("/api/config", { method: "PUT", body: JSON.stringify({ values: changes }) });
     toast(`Saved ${res.changed.length} setting${res.changed.length === 1 ? "" : "s"}`);

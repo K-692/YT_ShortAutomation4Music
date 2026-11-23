@@ -121,7 +121,7 @@ def test_strict_schema_is_closed():
 
 def test_metadata_hashtags_normalized():
     m = MetadataResult(title_options=["a", "b", "c"], recommended_title="a", description="d",
-                       hashtags=["music", "#Music", " #Remix "], instagram_caption="c", strategy_explanation="s")
+                       hashtags=["music", "#Music", " #Remix "], strategy_explanation="s")
     assert m.hashtags == ["#music", "#Remix"]
 
 
@@ -174,7 +174,7 @@ def test_api_status_and_controls(client, db):
     assert s["dry_run"] is True
     assert "groq_api_key" not in str(s).lower().replace("groq_configured", "")
     assert settings.groq_api_key not in str(s)
-    assert len(s["stages"]) == 12
+    assert len(s["stages"]) == 11
     assert client.post("/api/scheduler/pause").json() == {"paused": True}
     assert client.get("/api/status").json()["status"] == "Paused"
     assert client.post("/api/scheduler/resume").json() == {"paused": False}

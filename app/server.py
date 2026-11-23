@@ -109,8 +109,6 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
         if settings.is_configured and not settings.google_token_file.exists():
             warnings.append("YouTube not connected — analytics unavailable and uploads impossible "
                             "(Setup → YouTube API access → Connect YouTube).")
-        if settings.instagram_enabled and not settings.instagram_access_token:
-            warnings.append("Instagram is enabled but no access token is saved.")
         tools = tool_status()
         for t, v in tools.items():
             if not v["available"]:
@@ -145,17 +143,7 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
         if not run:
             raise HTTPException(404, "Run not found")
         return {"run": run, "stages": db.list_stages(run_id), "candidates": db.list_candidates(run_id),
-                "decisions": db.list_decisions(run_id), "upload": db.upload_for_run(run_id),
-                "instagram": db.upload_for_run(run_id, "instagram")}
-
-    @app.post("/api/runs/{run_id}/instagram")
-    async def instagram_publish(run_id: int):
-        if not settings.instagram_ready:
-            raise HTTPException(400, "Instagram is not enabled or has no access token (Setup → Instagram Reels)")
-        ok, msg = await manager.approve_instagram(run_id)
-        if not ok:
-            raise HTTPException(409, msg)
-        return {"message": msg}
+                "decisions": db.list_decisions(run_id), "upload": db.upload_for_run(run_id)}
 
     @app.post("/api/runs")
     async def run_now():
@@ -189,7 +177,6 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
     def get_config():
         return {**store.schema(), "values": store.values(),
                 "resolved": {"channel_id": settings.channel_id, "channel_title": settings.channel_title,
-                             "instagram_username": settings.instagram_username,
                              "artist": settings.effective_artist, "handle": settings.effective_handle}}
 
     @app.put("/api/config")
@@ -234,13 +221,6 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
                 if settings.channel_id and ch["id"] != settings.channel_id:
                     warn = f" — WARNING: this is not your configured channel ({settings.channel_title}); uploads will be refused"
                 return {"message": f"Connected as “{ch['title']}” ({ch.get('custom_url') or ch['id']}){warn}"}
-            if target == "instagram":
-                from .pipeline.instagram import client_from_settings
-                acct = client_from_settings().account()
-                store.set_internal("instagram_username", acct.get("username") or "")
-                if not settings.instagram_user_id and acct.get("user_id"):
-                    store.set_internal("instagram_user_id", acct["user_id"])
-                return {"message": f"Instagram account @{acct.get('username')} ({acct.get('user_id')})"}
             raise ValueError("Unknown test")
 
         try:
