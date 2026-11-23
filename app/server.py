@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+import signal
 import threading
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -23,6 +25,7 @@ from .events import EventBus, bus as default_bus
 from .logging_setup import setup_logging
 from .pipeline.runner import STAGES, Deps, PipelineRunner, _public_run, _today_start_utc
 from .scheduler import Manager
+from .watchdog import TabWatch
 from .settings_store import SettingsError, SettingsStore
 from .system import reveal_in_finder, tool_status
 
@@ -57,6 +60,17 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
     manager = Manager(db, bus, runner)
     yt_auth: dict[str, Any] = {"state": "idle", "message": ""}
 
+    watch = TabWatch()
+
+    async def _tab_watchdog() -> None:
+        while True:
+            await asyncio.sleep(2)
+            if settings.stop_on_tab_close and watch.should_stop():
+                log.warning("Dashboard tab closed — stopping the app%s",
+                            " and the run in progress" if manager.busy else "")
+                os.kill(os.getpid(), signal.SIGINT)  # uvicorn shuts down gracefully; the run is cancelled
+                return
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         bus.bind_loop(asyncio.get_running_loop())
@@ -75,7 +89,10 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
                  settings.port, manager.dry_run, "paused" if manager.paused else "active", store.secrets.backend)
         if not settings.is_configured:
             log.warning("Setup required: open the dashboard → Setup to add your channel and Groq API key")
+        watchdog_task = asyncio.create_task(_tab_watchdog()) if start_scheduler else None
         yield
+        if watchdog_task:
+            watchdog_task.cancel()
         log.info("Shutting down gracefully…")
         await manager.shutdown()
 
@@ -334,6 +351,7 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
     @app.get("/api/events")
     async def events(request: Request):
         q = bus.subscribe()
+        watch.opened()
 
         async def gen():
             try:
@@ -349,6 +367,7 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
                         yield ": keep-alive\n\n"
             finally:
                 bus.unsubscribe(q)
+                watch.closed()
 
         return StreamingResponse(gen(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

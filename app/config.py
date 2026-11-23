@@ -89,6 +89,7 @@ class Settings:
     visualizer_style: str = field(default_factory=lambda: _str("VISUALIZER_STYLE", "waves"))  # waves | bars
 
     # --- Scheduler ------------------------------------------------------------
+    stop_on_tab_close: bool = field(default_factory=lambda: _bool("STOP_ON_TAB_CLOSE", True))
     timezone: str = field(default_factory=lambda: _str("TIMEZONE", "Asia/Kolkata"))
     slots: list[str] = field(default_factory=lambda: [s.strip() for s in _str("SCHEDULE_SLOTS", "11:00,19:00").split(",") if s.strip()])
     slot_grace_minutes: int = field(default_factory=lambda: _int("SLOT_GRACE_MINUTES", 10))

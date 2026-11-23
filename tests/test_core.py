@@ -262,3 +262,18 @@ def test_strict_json_failure_falls_back_instead_of_failing_the_run():
     res, _, usage = LLMClient(client=fake).ask_json(system="s", content=[{"type": "text", "text": "x"}], model_cls=NextCandidate)
     assert res.selected_video_id == "v1" and len(fake.bodies) == 2 and "response_format" not in fake.bodies[1]
     assert "JSON schema" in fake.bodies[1]["messages"][0]["content"]
+
+
+def test_tab_watch_stops_only_after_grace_and_not_on_reload():
+    from app.watchdog import TabWatch
+    t = {"now": 0.0}
+    w = TabWatch(grace_seconds=10, clock=lambda: t["now"])
+    assert not w.should_stop()            # nobody ever connected: never stop
+    w.opened()
+    assert not w.should_stop()            # tab open
+    w.closed(); t["now"] = 5
+    assert not w.should_stop()            # inside the grace period
+    w.opened(); t["now"] = 30             # page reload reconnected in time
+    assert not w.should_stop()
+    w.closed(); t["now"] = 41
+    assert w.should_stop()                # tab really gone

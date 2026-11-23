@@ -39,7 +39,9 @@ Open **http://127.0.0.1:8000**. The first time, the app takes you to **Setup**:
 5. When you're happy with the dry-runs, turn **Dry-run** off under **Controls**.
 
 `run.sh` creates `.venv` if needed, checks FFmpeg, and starts the backend and scheduler as one process. It runs
-until you press **Ctrl+C**. To keep it running, leave the terminal open (and the Mac awake at slot times).
+until you press **Ctrl+C** or close the dashboard tab: about 12 seconds after the last tab closes, the app stops
+and cancels any run in progress (a page reload is fine). Turn this off in Settings → "Stop the app when the
+dashboard tab is closed" if you want scheduled runs without a tab open. To keep it running, leave the terminal open (and the Mac awake at slot times).
 
 ### Requirements
 * macOS with Python 3.11+

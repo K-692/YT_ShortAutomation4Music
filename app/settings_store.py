@@ -66,6 +66,8 @@ FIELDS: list[Field] = [
 
     Field("render_preset", "Encoder preset", "branding", "select", options=["veryfast", "fast", "medium", "slow"]),
 
+    Field("stop_on_tab_close", "Stop the app when the dashboard tab is closed", "schedule", "bool",
+          "Closing the tab ends any run in progress and quits the app. Scheduled runs only happen while a dashboard tab is open."),
     Field("timezone", "Time zone", "schedule", help="IANA name, e.g. Asia/Kolkata, America/New_York.", required=True),
     Field("slots", "Daily slots", "schedule", "list", "Comma-separated 24h times, e.g. 11:00,19:00.", required=True),
     Field("slot_grace_minutes", "Slot grace (minutes)", "schedule", "int", "Missed slots beyond this are skipped, never caught up.", min=1, max=120),
