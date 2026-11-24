@@ -25,6 +25,7 @@ from ..system import notify
 from ..segments import free_gaps, overlaps_used
 from . import analysis, decisions, render, sources
 from .llm_client import LLMClient, LLMError
+from .schemas import RankedCandidate, SourceSelection
 from .youtube_api import YouTubeAuthError, YouTubeService
 
 log = logging.getLogger("pipeline")
@@ -162,7 +163,8 @@ class PipelineRunner:
             if resume:
                 self._from_upload(run_id, resume, dry_run)
             else:
-                self._full(run_id, work, dry_run)
+                prev = self.db.get_run(run["retry_of"]) if run.get("retry_of") else None
+                self._full(run_id, work, dry_run, prefer_source=(prev or {}).get("source_video_id"))
             status = "succeeded"
             self.db.update_run(run_id, status=status, progress=1.0, current_stage=None, finished_at=_now())
             log.info("Run #%d completed successfully%s", run_id, " (dry-run: nothing uploaded)" if dry_run else "")
@@ -234,13 +236,13 @@ class PipelineRunner:
                                 Path(prev["output_path"]), prev["metadata"], prior_youtube_id=prior_yt)
 
     # ----------------------------------------------------------------- full
-    def _full(self, run_id: int, work: Path, dry_run: bool) -> None:
+    def _full(self, run_id: int, work: Path, dry_run: bool, prefer_source: str | None = None) -> None:
         work.mkdir(parents=True, exist_ok=True)
         limitations: list[str] = []
 
         # 1. Candidate discovery (metadata only — nothing is downloaded here).
         with self.stage(run_id, "discovery") as st:
-            listing = self.deps.list_channel_videos(settings.channel_url, scan_limit=150)
+            listing = self.deps.list_channel_videos(settings.channel_url, scan_limit=settings.scan_limit)
             channel_id = listing.get("channel_id") or settings.channel_id
             self._channel_id = channel_id
             if self.store and channel_id and (channel_id != settings.channel_id or
@@ -318,6 +320,14 @@ class PipelineRunner:
                 st.details["tier"] = tier
             if not eligible:
                 raise SkipRun("No eligible candidates after metadata validation", needs_attention=True)
+            if prefer_source:  # a retry stays on the same video as the failed run
+                same = next((c for c in usable if c["video_id"] == prefer_source), None)
+                if same:
+                    eligible = [same] + [c for c in eligible if c["video_id"] != prefer_source]
+                    st.details["retry_same_video"] = prefer_source
+                else:
+                    prefer_source = None
+                    log.warning("The failed run's video has no unused section left; choosing a video normally")
             self.db.save_candidates(run_id, eligible)
             st.details["eligible_candidates"] = len(eligible)
             st.details["candidate_order"] = [c["video_id"] for c in eligible]
@@ -358,7 +368,15 @@ class PipelineRunner:
         candidates = self.db.list_candidates(run_id)
         evidence = self._source_evidence(candidates, analytics, trends, limitations)
         with self.stage(run_id, "source_selection") as st:
-            sel, raw, usage = decisions.select_source(self.deps.llm, evidence)
+            if prefer_source and prefer_source in {c["video_id"] for c in candidates}:
+                sel = SourceSelection(
+                    ranking=[RankedCandidate(video_id=prefer_source, rank=1, score=100,
+                                             reasoning="Retry: same video as the failed run")],
+                    selected_video_id=prefer_source, selection_score=100,
+                    explanation="Retrying the same video as the previous attempt.", evidence_used=[], caveats=[])
+                raw, usage = sel.model_dump(), {"input_tokens": 0, "output_tokens": 0, "calls": 0}
+            else:
+                sel, raw, usage = decisions.select_source(self.deps.llm, evidence)
             self.db.rank_candidates(run_id, [r.model_dump() for r in sel.ranking])
             self.db.save_decision(run_id, "source_selection", settings.groq_model, evidence, raw, usage)
             st.details.update({"selected_video_id": sel.selected_video_id, "selection_score": sel.selection_score,

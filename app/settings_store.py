@@ -84,6 +84,8 @@ FIELDS: list[Field] = [
           help="Recent long videos are used first. When none have unused sections left, older videos are used."),
     Field("scan_limit", "Channel videos to scan", "pipeline", "int", min=50, max=5000,
           help="How many of your newest uploads to look through (all public long videos up to this many)."),
+    Field("auto_retries", "Retries after an error", "pipeline", "int", min=0, max=20,
+          help="If processing or uploading fails, the same video is tried again (waiting longer each time) up to this many times."),
     Field("min_source_seconds", "Min source length (s)", "pipeline", "int", min=20, max=3600),
     Field("max_source_seconds", "Max source length (s)", "pipeline", "int", min=60, max=7200),
     Field("exclude_video_ids", "Never use these video IDs", "pipeline", "list",

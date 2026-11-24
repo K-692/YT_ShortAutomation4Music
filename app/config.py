@@ -73,6 +73,8 @@ class Settings:
     recent_days: int = field(default_factory=lambda: _int("RECENT_DAYS", 14))        # "recent" long video window
     clip_min_seconds: int = 15
     clip_max_seconds: int = 40
+    auto_retries: int = field(default_factory=lambda: _int("AUTO_RETRIES", 5))       # re-attempts of the same video after a failure
+    retry_delay_seconds: int = field(default_factory=lambda: _int("RETRY_DELAY_SECONDS", 60))
     max_download_attempts: int = field(default_factory=lambda: _int("MAX_DOWNLOAD_ATTEMPTS", 3))
     max_daily_uploads: int = field(default_factory=lambda: _int("MAX_DAILY_UPLOADS", 2))
     exclude_video_ids: set[str] = field(default_factory=lambda: {v.strip() for v in _str("EXCLUDE_VIDEO_IDS").split(",") if v.strip()})

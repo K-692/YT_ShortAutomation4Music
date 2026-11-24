@@ -68,6 +68,7 @@ class Manager:
         self._task: asyncio.Task | None = None
         self._loop_task: asyncio.Task | None = None
         self._stopping = False
+        self._retry_task: asyncio.Task | None = None
         self.started_at = datetime.now(self.tz)
 
     @property
@@ -119,10 +120,40 @@ class Manager:
             return run_id, "started"
 
     async def _execute(self, run_id: int) -> None:
+        status = None
         try:
-            await asyncio.to_thread(self.runner.execute, run_id)
+            status = await asyncio.to_thread(self.runner.execute, run_id)
         finally:
             self.publish_status()
+        if status == "failed":
+            self._retry_task = asyncio.create_task(self._auto_retry(run_id), name=f"retry-after-{run_id}")
+
+    def _attempts(self, run_id: int) -> int:
+        """How many retries are already behind this run (length of its retry_of chain)."""
+        n, run = 0, self.db.get_run(run_id)
+        while run and run.get("retry_of") and n < 100:
+            n, run = n + 1, self.db.get_run(run["retry_of"])
+        return n
+
+    async def _auto_retry(self, run_id: int) -> None:
+        """After a failure, try the same video again (with growing waits) until it succeeds or the limit is hit."""
+        run = self.db.get_run(run_id)
+        err = (run or {}).get("error") or ""
+        if not run or self._stopping or run["dry_run"] or err.startswith(("Cancelled", "YouTubeAuthError")):
+            return  # test runs, user cancels and sign-in problems are not retried automatically
+        n = self._attempts(run_id)
+        if n >= settings.auto_retries:
+            log.error("Giving up after %d automatic retries of the same video (last error: %s)", n, err[:200])
+            return
+        delay = min(settings.retry_delay_seconds * 2 ** n, 900)
+        log.warning("Run #%d failed — retrying the same video in %d s (retry %d of %d)",
+                    run_id, delay, n + 1, settings.auto_retries)
+        await asyncio.sleep(delay)
+        if self._stopping:
+            return
+        rid, msg = await self.start_run("retry", retry_of=run_id)
+        if rid is None:
+            log.warning("Automatic retry not started: %s", msg)
 
     async def retry(self, run_id: int) -> tuple[int | None, str]:
         run = self.db.get_run(run_id)
@@ -174,6 +205,8 @@ class Manager:
         self.runner.stop_event.set()
         if self._loop_task:
             self._loop_task.cancel()
+        if self._retry_task:
+            self._retry_task.cancel()
         if self._task and not self._task.done():
             log.warning("Waiting up to %ds for the active run to stop", int(timeout))
             try:

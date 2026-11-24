@@ -179,3 +179,15 @@ def test_public_setting_uploads_and_verifies_public(db, make_runner, monkeypatch
     assert ctx.runner.execute(run_id) == "succeeded"
     assert ctx.yt.uploads[0]["body"]["status"]["privacyStatus"] == "public"
     assert db.upload_for_run(run_id)["privacy_status"] == "public" and ctx.yt.forced == []
+
+
+def test_retry_stays_on_the_same_video_without_asking_the_model(db, make_runner):
+    ctx = make_runner()
+    first = db.create_run("manual", dry_run=True)
+    db.update_run(first, status="failed", source_video_id="vid00000001", error="RuntimeError: boom")
+    retry = db.create_run("retry", dry_run=True, retry_of=first)
+    assert ctx.runner.execute(retry) == "succeeded"
+    assert ctx.downloads == ["vid00000001"]                      # not the model's usual pick (vid00000000)
+    assert db.get_run(retry)["source_video_id"] == "vid00000001"
+    sel = next(d for d in db.list_decisions(retry) if d["kind"] == "source_selection")
+    assert "Retrying the same video" in sel["response"]["explanation"] and sel["usage"]["calls"] == 0
