@@ -67,8 +67,10 @@ class Settings:
     # --- Pipeline -----------------------------------------------------------
     dry_run_default: bool = field(default_factory=lambda: _bool("DRY_RUN", True))
     max_candidates: int = field(default_factory=lambda: _int("MAX_CANDIDATES", 25))
-    min_source_seconds: int = field(default_factory=lambda: _int("MIN_SOURCE_SECONDS", 45))
-    max_source_seconds: int = field(default_factory=lambda: _int("MAX_SOURCE_SECONDS", 1200))
+    min_source_seconds: int = field(default_factory=lambda: _int("MIN_SOURCE_SECONDS", 120))   # "long" videos
+    max_source_seconds: int = field(default_factory=lambda: _int("MAX_SOURCE_SECONDS", 3600))
+    scan_limit: int = field(default_factory=lambda: _int("SCAN_LIMIT", 1500))        # how much of the channel to scan
+    recent_days: int = field(default_factory=lambda: _int("RECENT_DAYS", 14))        # "recent" long video window
     clip_min_seconds: int = 15
     clip_max_seconds: int = 40
     max_download_attempts: int = field(default_factory=lambda: _int("MAX_DOWNLOAD_ATTEMPTS", 3))
@@ -86,6 +88,7 @@ class Settings:
     font_regular: str = field(default_factory=lambda: _str("FONT_REGULAR_FILE", "/System/Library/Fonts/Supplemental/Arial.ttf"))
     lyrics_font_name: str = field(default_factory=lambda: _str("LYRICS_FONT_NAME", "Arial"))
     render_preset: str = field(default_factory=lambda: _str("FFMPEG_PRESET", "medium"))
+    audio_bitrate_kbps: int = field(default_factory=lambda: _int("AUDIO_BITRATE_KBPS", 320))
     visualizer_style: str = field(default_factory=lambda: _str("VISUALIZER_STYLE", "waves"))  # waves | bars
 
     # --- Scheduler ------------------------------------------------------------

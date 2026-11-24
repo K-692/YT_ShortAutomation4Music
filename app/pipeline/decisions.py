@@ -9,6 +9,7 @@ import json
 from typing import Any
 
 from ..config import settings
+from ..segments import overlaps_used
 from .llm_client import LLMClient, image_block
 from .schemas import ClipSelection, MetadataResult, NextCandidate, SourceSelection
 
@@ -28,6 +29,10 @@ def SOURCE_SYSTEM() -> str:
 Your job: choose which ONE of the channel's own long-form music videos should be cut into the next YouTube Short.
 Consider: historical performance on this channel (analytics), audience engagement, how well the track suits a
 15–40 second vertical music clip, recency/variety, and any genuine overlap with current music trends provided.
+Candidates are listed newest first. Recent long videos (is_recent=true) take priority: only choose an older video when
+no recent one is a good fit or none is offered. Each candidate shows how many Shorts were already made from it
+(shorts_made) and how many seconds are still unused (free_seconds); prefer videos with fewer Shorts so the
+catalogue is used evenly.
 Rank every candidate you were given (rank 1 = best). Scores are 0–100. Your selected_video_id must be rank 1.
 {NO_FABRICATION}"""
 
@@ -85,7 +90,9 @@ captions/lyrics only if they genuinely exist, the video description, chapters, a
 timestamps. Reason from this evidence and state the limitations honestly.
 Choose start_seconds and end_seconds so the clip is between {settings.clip_min_seconds} and {settings.clip_max_seconds}
 seconds long, lies inside the track, ideally starts on a transition or phrase boundary near a beat and captures the
-hook/chorus/drop. Explain why this section beats the alternatives you considered (list 2–4 alternatives).
+hook/chorus/drop: pick the single most specific, most striking moment, not a generic stretch. The evidence lists
+already_used_segments (parts of this video that already became Shorts) and free_ranges (the only parts still
+available). The clip MUST lie entirely inside one free range and MUST NOT overlap any used segment. Explain why this section beats the alternatives you considered (list 2–4 alternatives).
 Python's heuristic window hints are NOT decisions — you may ignore them. {NO_FABRICATION}"""
 
 
@@ -115,9 +122,13 @@ def select_clip(llm: LLMClient, evidence: dict, frames: list[dict]) -> tuple[Cli
     duration = float(evidence["audio"]["duration"])
     evidence = _compact_for_prompt(evidence)
     lo, hi = settings.clip_min_seconds, settings.clip_max_seconds
+    used = [(s["start"], s["end"]) for s in evidence.get("already_used_segments", [])]
 
     def validate(r: ClipSelection) -> None:
         length = r.end_seconds - r.start_seconds
+        if overlaps_used(r.start_seconds, r.end_seconds, used):
+            raise ValueError("the clip overlaps a segment that was already used for a Short; choose a part of the "
+                             f"video inside free_ranges: {evidence.get('free_ranges')}")
         if r.start_seconds < 0:
             raise ValueError("start_seconds must be >= 0")
         if r.end_seconds > duration + 0.01:

@@ -82,16 +82,27 @@ def test_private_upload_and_no_track_reuse(db, make_runner):
     assert len(yt.uploads) == 1
     body = yt.uploads[0]["body"]
     assert body["status"]["privacyStatus"] == "private" and "publishAt" not in body["status"]
-    assert "iksrcvid00000000" in body["snippet"]["tags"]
+    assert "iksrcvid00000000s18e42" in body["snippet"]["tags"]  # tag identifies the exact segment
     up = db.upload_for_run(run_id)
     assert up["status"] == "success" and up["privacy_status"] == "private" and up["youtube_video_id"]
     assert stage_status(db, run_id)["privacy"] == "succeeded"
 
-    # Next run must not reuse the uploaded source
+    # The segment is saved permanently (History tab + overlap guard)
+    segs = db.segments_for_source("vid00000000")
+    assert [(s["clip_start"], s["clip_end"]) for s in segs] == [(18.0, 42.0)] and segs[0]["youtube_video_id"]
+
+    # The same part of a video is never turned into a second Short
+    ctx2 = make_runner(youtube=yt, llm=FakeGroq(source_pick="vid00000000"))  # model insists on the same clip
     run2 = db.create_run("scheduled", dry_run=False, slot_key="2026-01-01@19:00")
-    assert ctx.runner.execute(run2) == "succeeded"
-    assert db.get_run(run2)["source_video_id"] != "vid00000000"
+    assert ctx2.runner.execute(run2) == "failed"
+    assert len(yt.uploads) == 1
+
+    # ...but a different, unused part of the same video can be
+    ctx3 = make_runner(youtube=yt, llm=FakeGroq(clip=(45.0, 69.0), source_pick="vid00000000"))
+    run3 = db.create_run("scheduled", dry_run=False, slot_key="2026-01-02@11:00")
+    assert ctx3.runner.execute(run3) == "succeeded"
     assert len(yt.uploads) == 2
+    assert [(s["clip_start"], s["clip_end"]) for s in db.segments_for_source("vid00000000")] == [(18.0, 42.0), (45.0, 69.0)]
 
 
 def test_daily_upload_limit_is_enforced(db, make_runner, monkeypatch):
@@ -100,8 +111,9 @@ def test_daily_upload_limit_is_enforced(db, make_runner, monkeypatch):
     ctx = make_runner()
     r1 = db.create_run("manual", dry_run=False)
     assert ctx.runner.execute(r1) == "succeeded"
+    ctx2 = make_runner(youtube=ctx.yt, llm=FakeGroq(clip=(45.0, 69.0), source_pick="vid00000000"))
     r2 = db.create_run("manual", dry_run=False)
-    assert ctx.runner.execute(r2) == "skipped"
+    assert ctx2.runner.execute(r2) == "skipped"
     assert "Daily upload limit" in db.get_run(r2)["skip_reason"]
     assert len(ctx.yt.uploads) == 1
 
@@ -120,7 +132,7 @@ def test_no_eligible_tracks_skips_slot(db, make_runner):
     run_id = db.create_run("scheduled", dry_run=True, slot_key="2026-01-02@11:00")
     assert ctx.runner.execute(run_id) == "skipped"
     run = db.get_run(run_id)
-    assert "No eligible" in run["skip_reason"]
+    assert "No long public video" in run["skip_reason"]
     assert ctx.downloads == [] and ctx.llm.calls == []
     assert ctx.notifications  # needs intervention
 

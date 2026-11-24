@@ -135,8 +135,8 @@ def download_video(video_id: str, dest_dir: Path, expected_channel_id: str | Non
                             f"not the configured channel {expected_channel_id}; refusing to download")
 
     opts = _ydl_base_opts() | {
-        "format": "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b",
-        "merge_output_format": "mp4",
+        "format": "bv*[height<=1080]+ba/b[height<=1080]/b",  # ba = the highest-quality audio stream YouTube offers
+        "merge_output_format": "mkv",  # mkv keeps the original audio codec untouched (no re-encode at download)
         "outtmpl": str(dest_dir / "source.%(ext)s"),
         # Captions are not downloaded: YouTube rate-limits subtitle requests (HTTP 429) and that
         # aborted otherwise-good media downloads. Lyrics are shown only when captions exist locally.
@@ -154,7 +154,7 @@ def download_video(video_id: str, dest_dir: Path, expected_channel_id: str | Non
             ydl.download([url])
     except Exception as e:
         # A subtitle failure must not hide a successful media download.
-        if not list(dest_dir.glob("source.mp4")):
+        if not any(dest_dir.glob("source.mp4")) and not any(dest_dir.glob("source.mkv")) and not any(dest_dir.glob("source.webm")):
             raise DownloadError(f"yt-dlp download failed: {e}") from e
         log.warning("yt-dlp reported an error after media download (likely captions): %s", e)
 

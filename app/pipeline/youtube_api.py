@@ -35,8 +35,12 @@ class YouTubeAuthError(RuntimeError):
     """Raised when OAuth credentials are missing/invalid — needs user action."""
 
 
-def source_tag(source_video_id: str) -> str:
-    return f"{SOURCE_TAG_PREFIX}{source_video_id}".lower().replace("-", "_")
+def source_tag(source_video_id: str, clip_start: float | None = None, clip_end: float | None = None) -> str:
+    """Hidden tag marking one segment of one source, so a retry never uploads the same segment twice."""
+    tag = f"{SOURCE_TAG_PREFIX}{source_video_id}".lower().replace("-", "_")
+    if clip_start is not None and clip_end is not None:
+        tag += f"s{int(round(clip_start))}e{int(round(clip_end))}"
+    return tag
 
 
 def load_credentials(interactive: bool = False, timeout_seconds: int | None = None):
@@ -241,11 +245,12 @@ class YouTubeService:
         return out
 
     # ----------------------------------------------------------------- upload
-    def find_existing_upload(self, source_video_id: str, uploads_playlist: str | None = None, scan: int = 100) -> str | None:
-        """Return the ID of an already-uploaded Short made from this source, if any."""
+    def find_existing_upload(self, source_video_id: str, uploads_playlist: str | None = None, scan: int = 100,
+                             clip_start: float | None = None, clip_end: float | None = None) -> str | None:
+        """Return the ID of an already-uploaded Short made from this exact segment of the source, if any."""
         if not uploads_playlist:
             uploads_playlist = self.my_channel()["uploads_playlist"]
-        tag = source_tag(source_video_id)
+        tag = source_tag(source_video_id, clip_start, clip_end)
         ids: list[str] = []
         page = None
         while len(ids) < scan:
@@ -267,12 +272,13 @@ class YouTubeService:
         return None
 
     @staticmethod
-    def build_upload_body(title: str, description: str, tags: list[str], source_video_id: str) -> dict:
+    def build_upload_body(title: str, description: str, tags: list[str], source_video_id: str,
+                          clip_start: float | None = None, clip_end: float | None = None) -> dict:
         body = {
             "snippet": {
                 "title": title[:100],
                 "description": description[:5000],
-                "tags": (tags + [source_tag(source_video_id)])[:30],
+                "tags": (tags + [source_tag(source_video_id, clip_start, clip_end)])[:30],
                 "categoryId": settings.youtube_category_id,
             },
             "status": {

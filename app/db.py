@@ -123,6 +123,29 @@ MIGRATIONS: list[str] = [
     ALTER TABLE uploads ADD COLUMN media_id TEXT;
     CREATE INDEX idx_uploads_platform ON uploads(platform, source_video_id);
     """,
+    # v3 — permanent record of every source segment that became a Short (the History tab + overlap guard)
+    """
+    CREATE TABLE segments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source_video_id TEXT NOT NULL,
+        source_title TEXT,
+        source_duration REAL,
+        clip_start REAL NOT NULL,
+        clip_end REAL NOT NULL,
+        run_id INTEGER,
+        youtube_video_id TEXT,
+        title TEXT,
+        privacy_status TEXT,
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX idx_segments_source ON segments(source_video_id);
+    INSERT INTO segments(source_video_id, source_title, clip_start, clip_end, run_id, youtube_video_id, title,
+                         privacy_status, created_at)
+        SELECT u.source_video_id, u.track_title, r.clip_start, r.clip_end, u.run_id, u.youtube_video_id, u.title,
+               u.privacy_status, COALESCE(u.uploaded_at, u.created_at)
+        FROM uploads u JOIN runs r ON r.id = u.run_id
+        WHERE u.platform = 'youtube' AND u.status = 'success' AND r.clip_start IS NOT NULL;
+    """,
 ]
 
 
@@ -359,6 +382,47 @@ class Database:
                 (run_id, source_video_id, track_title, title, status, utcnow(), privacy, platform),
             )
             return cur.lastrowid
+
+    # ---------------------------------------------------------------- segments
+    def add_segment(self, source_video_id: str, source_title: str | None, source_duration: float | None,
+                    clip_start: float, clip_end: float, run_id: int, youtube_video_id: str | None,
+                    title: str | None, privacy_status: str | None) -> int:
+        with self.tx() as conn:
+            cur = conn.execute(
+                "INSERT INTO segments(source_video_id,source_title,source_duration,clip_start,clip_end,run_id,"
+                "youtube_video_id,title,privacy_status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (source_video_id, source_title, source_duration, clip_start, clip_end, run_id, youtube_video_id,
+                 title, privacy_status, utcnow()))
+            return cur.lastrowid
+
+    def segments_for_source(self, source_video_id: str) -> list[dict]:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM segments WHERE source_video_id=? ORDER BY clip_start",
+                                (source_video_id,)).fetchall()
+        return [_row(r) for r in rows]
+
+    def all_segment_ranges(self) -> dict[str, list[tuple[float, float]]]:
+        out: dict[str, list[tuple[float, float]]] = {}
+        with self.connect() as conn:
+            for sid, s, e in conn.execute("SELECT source_video_id, clip_start, clip_end FROM segments"):
+                out.setdefault(sid, []).append((s, e))
+        return out
+
+    def history(self) -> list[dict]:
+        """Every processed source video with its uploaded segments, most recently used first."""
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM segments ORDER BY created_at DESC, id DESC").fetchall()
+        grouped: dict[str, dict] = {}
+        for r in map(_row, rows):
+            g = grouped.setdefault(r["source_video_id"], {
+                "source_video_id": r["source_video_id"], "source_title": r["source_title"],
+                "source_duration": r["source_duration"], "last_used": r["created_at"], "segments": []})
+            if not g["source_duration"] and r["source_duration"]:
+                g["source_duration"] = r["source_duration"]
+            g["segments"].append(r)
+        for g in grouped.values():
+            g["segments"].sort(key=lambda x: x["clip_start"])
+        return list(grouped.values())
 
     def update_upload(self, upload_id: int, **fields: Any) -> None:
         cols = ", ".join(f"{k}=?" for k in fields)

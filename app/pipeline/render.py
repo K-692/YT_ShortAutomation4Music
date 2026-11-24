@@ -52,7 +52,7 @@ def render_short(*, source: Path, start: float, end: float, out_path: Path, work
            "-map", "[vout]", "-map", "[aout]",
            "-c:v", "libx264", "-preset", settings.render_preset, "-crf", "18", "-profile:v", "high", "-pix_fmt", "yuv420p",
            "-r", str(FPS), "-g", str(FPS * 2),
-           "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+           "-c:a", "aac", "-b:a", f"{settings.audio_bitrate_kbps}k", "-ar", "48000", "-ac", "2",
            "-t", f"{duration:.3f}", "-movflags", "+faststart", str(tmp_out)]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:

@@ -29,6 +29,10 @@ def isolated_settings(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "timezone", "Asia/Kolkata")
     monkeypatch.setattr(settings, "slots", ["11:00", "19:00"])
     monkeypatch.setattr(settings, "max_daily_uploads", 2)
+    monkeypatch.setattr(settings, "min_source_seconds", 30)
+    monkeypatch.setattr(settings, "max_source_seconds", 3600)
+    monkeypatch.setattr(settings, "recent_days", 14)
+    monkeypatch.setattr(settings, "max_candidates", 25)
     monkeypatch.setattr(settings, "dry_run_default", True)
     monkeypatch.setattr(settings, "data_dir", tmp_path / "data")
     monkeypatch.setattr(settings, "log_dir", tmp_path / "logs")
@@ -137,7 +141,7 @@ class FakeYouTube:
     def my_channel(self):
         return {"id": CHANNEL_ID, "title": "Test", "custom_url": "@test", "uploads_playlist": "UUtest", "statistics": {}}
 
-    def find_existing_upload(self, source_id, playlist=None):
+    def find_existing_upload(self, source_id, playlist=None, scan=100, clip_start=None, clip_end=None):
         return None
 
     def upload_video(self, path, body, progress_cb=None):

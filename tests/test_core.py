@@ -288,3 +288,46 @@ def test_public_setting_controls_upload_privacy(monkeypatch, tmp_path):
         yt.upload_video(tmp_path / "x.mp4", {"status": {"privacyStatus": "private"}})
     monkeypatch.setattr(settings, "youtube_privacy", "garbage")  # anything unknown stays private
     assert YouTubeService.build_upload_body("T", "d", [], "abc")["status"]["privacyStatus"] == "private"
+
+
+# ---------------------------------------------------------------- segments
+def test_segment_math():
+    from app.segments import free_gaps, overlaps_used, merge
+    assert merge([(10, 20), (18, 30), (40, 50)]) == [(10, 30), (40, 50)]
+    assert free_gaps(100, [(10, 30), (40, 50)], 15) == [(30, 40)][:0] + [(50, 100)]  # 0-10 and 30-40 are too short
+    assert free_gaps(100, [(0, 40), (50, 100)], 15) == []                           # exhausted video
+    assert overlaps_used(25, 45, [(10, 30)]) and not overlaps_used(30.5, 55, [(10, 30)])  # 1 s slack, adjacent ok
+
+
+def test_history_groups_segments_per_video(db):
+    db.add_segment("v1", "Song", 200.0, 60, 85, 1, "yt1", "T1", "private")
+    db.add_segment("v1", "Song", 200.0, 120, 150, 2, "yt2", "T2", "public")
+    db.add_segment("v2", "Other", 180.0, 10, 40, 3, "yt3", "T3", "private")
+    h = {g["source_video_id"]: g for g in db.history()}
+    assert [(s["clip_start"], s["clip_end"]) for s in h["v1"]["segments"]] == [(60, 85), (120, 150)]
+    assert h["v2"]["source_title"] == "Other" and set(h) == {"v1", "v2"}
+
+
+def test_tiering_prefers_recent_then_older_with_fewest_shorts():
+    from app.pipeline.runner import _tier_candidates
+    from datetime import datetime, timedelta
+    today = datetime.utcnow().date()
+    vids = [{"video_id": "old1", "upload_date": str(today - timedelta(days=200)), "order": 5, "shorts_made": 2},
+            {"video_id": "new1", "upload_date": str(today - timedelta(days=3)), "order": 0, "shorts_made": 0},
+            {"video_id": "old2", "upload_date": str(today - timedelta(days=400)), "order": 9, "shorts_made": 0}]
+    pool, tier = _tier_candidates([dict(v) for v in vids], 14, 5)
+    assert tier == "recent" and [c["video_id"] for c in pool] == ["new1"]
+    pool, tier = _tier_candidates([dict(v) for v in vids if v["video_id"] != "new1"], 14, 5)
+    assert tier == "older" and [c["video_id"] for c in pool] == ["old2", "old1"]  # fewest Shorts first
+
+
+def test_startup_cleanup_removes_all_videos_but_keeps_history(db, tmp_path, monkeypatch):
+    from app.pipeline import runner
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    settings.output_dir.mkdir(parents=True, exist_ok=True); (settings.work_dir / "run_1").mkdir(parents=True)
+    (settings.output_dir / "run_1_a.mp4").write_bytes(b"x")
+    (settings.work_dir / "run_1" / "source.mkv").write_bytes(b"x")
+    db.add_segment("v1", "Song", 200.0, 60, 85, 1, "yt1", "T1", "private")
+    runner.cleanup_storage(None)
+    assert not list(settings.output_dir.iterdir()) and not list(settings.work_dir.iterdir())
+    assert db.segments_for_source("v1")  # the saved info is the reference point and stays

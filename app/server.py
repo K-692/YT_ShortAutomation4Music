@@ -77,10 +77,9 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
         n = db.mark_interrupted_runs()
         if n:
             log.warning("Marked %d interrupted run(s) from a previous session as failed", n)
-        try:  # free disk space from earlier sessions; keep only the newest Short
+        try:  # new session: delete every stored video/Short and working file; the database (history) stays
             from .pipeline.runner import cleanup_storage
-            newest = next((r["id"] for r in db.list_runs(50) if r.get("output_path") and Path(r["output_path"]).exists()), None)
-            cleanup_storage(newest)
+            cleanup_storage(None)
         except Exception as e:  # never block startup
             log.warning("Storage cleanup skipped: %s", e)
         if start_scheduler:
@@ -159,6 +158,15 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
     @app.get("/api/runs")
     def runs(limit: int = Query(50, le=500)):
         return [_public_run(r) for r in db.list_runs(limit)]
+
+    @app.get("/api/history")
+    def history():
+        """Every source video that became Shorts, with each saved segment (kept across sessions)."""
+        items = db.history()
+        for g in items:
+            g["thumbnail"] = f"https://i.ytimg.com/vi/{g['source_video_id']}/hqdefault.jpg"
+            g["covered_seconds"] = round(sum(s["clip_end"] - s["clip_start"] for s in g["segments"]), 1)
+        return items
 
     @app.get("/api/runs/{run_id}")
     def run_detail(run_id: int):

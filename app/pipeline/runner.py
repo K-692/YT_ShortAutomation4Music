@@ -12,7 +12,7 @@ import logging
 import shutil
 import threading
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
@@ -22,6 +22,7 @@ from ..db import Database
 from ..events import EventBus
 from ..logging_setup import current_run, current_stage
 from ..system import notify
+from ..segments import free_gaps, overlaps_used
 from . import analysis, decisions, render, sources
 from .llm_client import LLMClient, LLMError
 from .youtube_api import YouTubeAuthError, YouTubeService
@@ -247,18 +248,15 @@ class PipelineRunner:
                 self.store.set_internal("channel_id", channel_id)
                 self.store.set_internal("channel_title", listing.get("channel") or "")
                 log.info("Channel resolved: %s (%s)", listing.get("channel"), channel_id)
-            used = self.db.used_source_ids()
+            ranges = self.db.all_segment_ranges()
             st.details.update({"channel": listing.get("channel"), "channel_id": channel_id,
-                               "videos_found": len(listing["entries"]), "previously_uploaded_sources": len(used)})
-            excluded: dict[str, int] = {"already_used": 0, "duration_out_of_range": 0, "live_or_upcoming": 0,
-                                        "excluded_by_config": 0}
-            eligible = []
-            for e in listing["entries"]:
+                               "videos_found": len(listing["entries"]), "videos_with_earlier_shorts": len(ranges)})
+            excluded: dict[str, int] = {"no_unused_section": 0, "duration_out_of_range": 0, "live_or_upcoming": 0,
+                                        "excluded_by_config": 0, "not_public": 0}
+            pool = []
+            for order, e in enumerate(listing["entries"]):  # the channel lists newest first
                 if e["video_id"] in settings.exclude_video_ids:
                     excluded["excluded_by_config"] += 1
-                    continue
-                if e["video_id"] in used:
-                    excluded["already_used"] += 1
                     continue
                 if e.get("live_status") in ("is_live", "is_upcoming", "post_live"):
                     excluded["live_or_upcoming"] += 1
@@ -267,23 +265,46 @@ class PipelineRunner:
                 if dur is not None and not (settings.min_source_seconds <= dur <= settings.max_source_seconds):
                     excluded["duration_out_of_range"] += 1
                     continue
-                eligible.append(dict(e))
-            eligible = eligible[: settings.max_candidates]
-            st.details["excluded"] = excluded
-            if not eligible:
-                raise SkipRun("No eligible unused source track remains on the channel", needs_attention=True)
+                pool.append(dict(e) | {"order": order})
 
+            # Exact dates, durations and visibility for every remaining long video (cheap: 50 per API call).
             yt_public = self._public_yt()
-            if yt_public:
+            if yt_public and pool:
                 try:
-                    details = yt_public.video_details([c["video_id"] for c in eligible])
-                    sources.enrich_from_data_api(eligible, details)
+                    sources.enrich_from_data_api(pool, yt_public.video_details([c["video_id"] for c in pool]))
                     st.details["metadata_source"] = "YouTube Data API v3"
                 except Exception as e:
                     log.warning("Data API enrichment failed, falling back to yt-dlp metadata: %s", e)
                     yt_public = None
             if not yt_public:
                 st.details["metadata_source"] = "yt-dlp (metadata only)"
+            before = len(pool)
+            pool = [c for c in pool if c.get("privacy_status") in (None, "public")]
+            excluded["not_public"] = before - len(pool)
+            pool = [c for c in pool if not c.get("channel_id") or not channel_id or c["channel_id"] == channel_id]
+            pool = [c for c in pool if c.get("duration") is None or
+                    settings.min_source_seconds <= float(c["duration"]) <= settings.max_source_seconds]
+
+            # Keep only videos that still have an unused stretch long enough for a Short.
+            usable = []
+            for c in pool:
+                used = ranges.get(c["video_id"], [])
+                gaps = free_gaps(float(c["duration"]), used, settings.clip_min_seconds) if c.get("duration") else [(0.0, 0.0)]
+                if c.get("duration") and not gaps:
+                    excluded["no_unused_section"] += 1
+                    continue
+                c["shorts_made"] = len(used)
+                c["free_seconds"] = round(sum(e - s for s, e in gaps)) if c.get("duration") else None
+                usable.append(c)
+
+            recent, tier = _tier_candidates(usable, settings.recent_days, settings.max_candidates)
+            eligible = recent
+            st.details.update({"excluded": excluded, "long_public_videos_with_unused_sections": len(usable),
+                               "tier": tier})
+            if not eligible:
+                raise SkipRun("No long public video with an unused section remains on the channel", needs_attention=True)
+
+            if not yt_public:
                 for c in eligible:
                     self._check_cancel()
                     try:
@@ -291,13 +312,15 @@ class PipelineRunner:
                         c["metadata_source"] = "yt-dlp"
                     except Exception as e:
                         log.warning("Metadata fetch failed for %s: %s", c["video_id"], e)
-            eligible = [c for c in eligible if not c.get("channel_id") or not channel_id or c["channel_id"] == channel_id]
-            eligible = [c for c in eligible if c.get("duration") is None or
-                        settings.min_source_seconds <= float(c["duration"]) <= settings.max_source_seconds]
+                eligible = [c for c in eligible if c.get("duration") is None or
+                            settings.min_source_seconds <= float(c["duration"]) <= settings.max_source_seconds]
+                eligible, tier = _tier_candidates(eligible, settings.recent_days, settings.max_candidates)
+                st.details["tier"] = tier
             if not eligible:
                 raise SkipRun("No eligible candidates after metadata validation", needs_attention=True)
             self.db.save_candidates(run_id, eligible)
             st.details["eligible_candidates"] = len(eligible)
+            st.details["candidate_order"] = [c["video_id"] for c in eligible]
             self.bus.publish("candidates", run_id=run_id)
 
         # 2. Analytics
@@ -376,8 +399,6 @@ class PipelineRunner:
         track_title = dl.get("track") or dl.get("title") or cand.get("title") or selected_id
         self.db.update_run(run_id, source_video_id=selected_id, track_title=dl.get("title") or track_title,
                            source_thumbnail=cand.get("thumbnail"))
-        if self.db.used_source_ids() & {selected_id}:
-            raise SkipRun(f"Source {selected_id} was uploaded by another run meanwhile; not reusing it")
 
         # 6. Analysis
         source_path = Path(dl["path"])
@@ -404,6 +425,8 @@ class PipelineRunner:
         self.db.update_run(run_id, evidence_limitations=limitations)
 
         # 7. Clip selection
+        used_ranges = [(s["clip_start"], s["clip_end"]) for s in self.db.segments_for_source(selected_id)]
+        free = free_gaps(float(audio["duration"]), used_ranges, settings.clip_min_seconds)
         clip_evidence = {
             "track": {"title": dl.get("title"), "artist": dl.get("artist") or settings.effective_artist,
                       "description": (dl.get("description") or "")[:1500], "chapters": dl.get("chapters")},
@@ -412,6 +435,8 @@ class PipelineRunner:
                          "cues": cues[:250]},
             "frames": [{"time": f["time"]} for f in frames],
             "constraints": {"min_seconds": settings.clip_min_seconds, "max_seconds": settings.clip_max_seconds},
+            "already_used_segments": [{"start": round(s, 1), "end": round(e, 1)} for s, e in used_ranges],
+            "free_ranges": [{"start": round(s, 1), "end": round(e, 1)} for s, e in free],
             "limitations": limitations,
         }
         with self.stage(run_id, "clip_selection") as st:
@@ -485,8 +510,12 @@ class PipelineRunner:
             return
 
         with self.stage(run_id, "upload") as st:
-            if source_id in self.db.used_source_ids():
-                raise SkipRun(f"Source {source_id} already has an upload record; refusing duplicate upload")
+            run_row = self.db.get_run(run_id)
+            c_start, c_end = run_row["clip_start"], run_row["clip_end"]
+            used = [(s["clip_start"], s["clip_end"]) for s in self.db.segments_for_source(source_id)]
+            if overlaps_used(c_start, c_end, used):
+                raise SkipRun(f"Segment {c_start:.0f}–{c_end:.0f}s of {source_id} overlaps a Short already made; "
+                              "refusing to repeat the same part of the video")
             today_start = _today_start_utc()
             if self.db.counts(today_start)["uploads_today"] >= settings.max_daily_uploads:
                 raise SkipRun(f"Daily upload limit ({settings.max_daily_uploads}) already reached")
@@ -494,10 +523,12 @@ class PipelineRunner:
             expected = settings.channel_id or self._expected_channel(run_id)
             if expected and me["id"] != expected:
                 raise YouTubeAuthError(f"Authorized channel {me['id']} ({me['title']}) is not the target channel {expected}")
-            existing = self.yt.find_existing_upload(source_id, me["uploads_playlist"])
+            existing = self.yt.find_existing_upload(source_id, me["uploads_playlist"],
+                                                    clip_start=c_start, clip_end=c_end)
             body = YouTubeService.build_upload_body(metadata["recommended_title"],
                                                     _compose_description(metadata, source_id),
-                                                    [h.lstrip("#") for h in metadata["hashtags"]], source_id)
+                                                    [h.lstrip("#") for h in metadata["hashtags"]], source_id,
+                                                    c_start, c_end)
             upload_id = self.db.create_upload(run_id, source_id, track_title, metadata["recommended_title"])
             if existing:
                 log.warning("Found existing upload %s for source %s — recording it instead of re-uploading", existing, source_id)
@@ -521,6 +552,9 @@ class PipelineRunner:
             self.db.update_upload(upload_id, youtube_video_id=video_id, status="success", uploaded_at=_now(),
                                   privacy_status=want)
             self.db.update_run(run_id, youtube_video_id=video_id)
+            cand = next((c for c in self.db.list_candidates(run_id) if c["video_id"] == source_id), {})
+            self.db.add_segment(source_id, track_title, cand.get("duration"), c_start, c_end, run_id, video_id,
+                                metadata["recommended_title"], want)
             st.details.update({"youtube_video_id": video_id, "privacyStatus_requested": want, "publishAt": None,
                                "title": metadata["recommended_title"]})
 
@@ -564,11 +598,12 @@ class PipelineRunner:
                 "upload_date": m.get("upload_date"), "views": m.get("view_count"), "likes": m.get("like_count"),
                 "comments": m.get("comment_count"),
                 "description_excerpt": (m.get("description") or "")[:200],
+                "is_recent": m.get("is_recent"), "shorts_made": m.get("shorts_made"), "free_seconds": m.get("free_seconds"),
                 "analytics_last_365d": per_video.get(c["video_id"]),
             })
         return {
             "channel": {"url": settings.channel_url, "channel_id": settings.channel_id or stage_ch,
-                        "previously_used_sources": len(self.db.used_source_ids())},
+                        "videos_with_earlier_shorts": len(self.db.all_segment_ranges())},
             "candidates": cands,
             "channel_analytics": {"totals": analytics["totals"], "period": analytics["period"],
                                   "by_content_type": analytics.get("by_content_type")} if analytics else "unavailable",
@@ -623,6 +658,20 @@ def _public_run(run: dict | None) -> dict | None:
     if not run:
         return None
     return {k: v for k, v in run.items() if k not in ("metadata",)} | {"has_metadata": bool(run.get("metadata"))}
+
+
+def _tier_candidates(videos: list[dict], recent_days: int, limit: int) -> tuple[list[dict], str]:
+    """Recent long videos first (newest first). Older videos only when no recent video is usable;
+    they are ordered by how few Shorts were already made from them, then newest first."""
+    cutoff = (datetime.utcnow() - timedelta(days=recent_days)).date().isoformat()
+    for c in videos:
+        d = c.get("upload_date")
+        c["is_recent"] = bool(d and d >= cutoff) if d else c.get("order", 99) < 3
+    recent = sorted((c for c in videos if c["is_recent"]), key=lambda c: c.get("order", 0))
+    if recent:
+        return recent[:limit], "recent"
+    older = sorted(videos, key=lambda c: (c.get("shorts_made", 0), c.get("order", 0)))
+    return older[:limit], "older"
 
 
 def _compose_description(metadata: dict, source_id: str) -> str:

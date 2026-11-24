@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Shorts Automation</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23111'/><path d='M12 9l11 7-11 7z' fill='white'/></svg>">
-  <link rel="stylesheet" href="/static/app.css?v=2">
+  <link rel="stylesheet" href="/static/app.css?v=4">
 </head>
 <body>
 <header class="top">
@@ -13,6 +13,7 @@
     <a class="brand" href="#home">Shorts<span id="channel-label"></span></a>
     <nav>
       <a href="#home" data-view="home">Home</a>
+      <a href="#history" data-view="history">History</a>
       <a href="#settings" data-view="settings">Settings <i class="dot-todo" id="setup-dot" hidden></i></a>
     </nav>
     <button class="btn primary" id="btn-run">Run now</button>
@@ -41,13 +42,21 @@
       <div class="short-info" id="short-info"></div>
     </div>
 
-    <h2>History</h2>
+    <h2>Recent runs</h2>
     <ul class="history" id="history"></ul>
 
     <details class="log">
       <summary>Activity log</summary>
       <div class="logbox" id="logbox"></div>
     </details>
+  </section>
+
+  <!-- History: every video that became Shorts, with the saved segments (kept across sessions) -->
+  <section id="view-history" class="view" hidden>
+    <div class="status-line"><span id="history-summary">—</span></div>
+    <p class="hint">Saved permanently. Each part of a video is used for one Short only, so segments never overlap.
+      Videos and Shorts on disk are deleted every time the app starts; this list is kept.</p>
+    <div id="history-list"></div>
   </section>
 
   <!-- Settings -->
@@ -68,6 +77,6 @@
   </section>
 </main>
 <div id="toast"></div>
-<script src="/static/app.js?v=2"></script>
+<script src="/static/app.js?v=3"></script>
 </body>
 </html>

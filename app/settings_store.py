@@ -65,6 +65,8 @@ FIELDS: list[Field] = [
 
 
     Field("render_preset", "Encoder preset", "branding", "select", options=["veryfast", "fast", "medium", "slow"]),
+    Field("audio_bitrate_kbps", "Audio quality (kbps)", "branding", "int", min=128, max=320,
+          help="Music quality of the Short. 320 is the maximum and matches your long videos; best source audio is always downloaded."),
 
     Field("youtube_privacy", "Who can see uploaded Shorts", "schedule", "select",
           "private = only you (you publish in YouTube Studio). public = live on YouTube immediately after upload.",
@@ -78,6 +80,10 @@ FIELDS: list[Field] = [
     Field("notifications_enabled", "macOS failure notifications", "schedule", "bool"),
 
     Field("max_candidates", "Videos to consider per run", "pipeline", "int", min=3, max=50),
+    Field("recent_days", "A long video counts as recent for (days)", "pipeline", "int", min=1, max=365,
+          help="Recent long videos are used first. When none have unused sections left, older videos are used."),
+    Field("scan_limit", "Channel videos to scan", "pipeline", "int", min=50, max=5000,
+          help="How many of your newest uploads to look through (all public long videos up to this many)."),
     Field("min_source_seconds", "Min source length (s)", "pipeline", "int", min=20, max=3600),
     Field("max_source_seconds", "Max source length (s)", "pipeline", "int", min=60, max=7200),
     Field("exclude_video_ids", "Never use these video IDs", "pipeline", "list",

@@ -29,12 +29,35 @@ function toast(msg, err = false) {
 
 /* ------------------------------------------------------------------ views */
 function showView() {
-  const view = location.hash === "#settings" ? "settings" : "home";
+  const view = location.hash === "#settings" ? "settings" : location.hash === "#history" ? "history" : "home";
   $("#view-home").hidden = view !== "home";
+  $("#view-history").hidden = view !== "history";
   $("#view-settings").hidden = view !== "settings";
+  if (view === "history") loadHistoryTab().catch((e) => toast(e.message, true));
   document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.dataset.view === view));
 }
 window.addEventListener("hashchange", showView);
+
+/* ---------------------------------------------------------- history (saved) */
+const mmss = (s) => { const m = Math.floor(s / 60); return `${m}:${String(Math.round(s - m * 60)).padStart(2, "0")}`; };
+async function loadHistoryTab() {
+  const items = await api("/api/history");
+  const total = items.reduce((n, g) => n + g.segments.length, 0);
+  $("#history-summary").textContent = items.length ? `${items.length} video${items.length > 1 ? "s" : ""} · ${total} Short${total > 1 ? "s" : ""} uploaded` : "No Shorts uploaded yet";
+  $("#history-list").innerHTML = items.map((g) => {
+    const dur = g.source_duration || 0;
+    const bar = dur ? `<div class="coverage" title="Used parts of the video">${g.segments.map((s) => `<i style="left:${(s.clip_start / dur) * 100}%;width:${Math.max(0.8, ((s.clip_end - s.clip_start) / dur) * 100)}%"></i>`).join("")}</div>` : "";
+    return `<div class="card hist">
+      <div class="hist-head"><img src="${esc(g.thumbnail)}" alt="">
+        <div><div class="hist-title"><a target="_blank" rel="noopener" href="https://www.youtube.com/watch?v=${encodeURIComponent(g.source_video_id)}">${esc(g.source_title || g.source_video_id)}</a></div>
+        <div class="hint">${dur ? mmss(dur) + " long · " : ""}${g.segments.length} Short${g.segments.length > 1 ? "s" : ""} · ${g.covered_seconds}s used</div></div></div>
+      ${bar}
+      <ul class="segs">${g.segments.map((s) => `<li><span class="seg-time">${mmss(s.clip_start)} – ${mmss(s.clip_end)}</span>
+        <span class="seg-title">${esc(s.title || "")}</span>
+        <span class="hint">${fmtTime(s.created_at)} · ${esc(s.privacy_status || "")}</span>
+        ${s.youtube_video_id ? `<a target="_blank" rel="noopener" href="https://www.youtube.com/shorts/${encodeURIComponent(s.youtube_video_id)}">Open</a>` : ""}</li>`).join("")}</ul></div>`;
+  }).join("");
+}
 
 /* ----------------------------------------------------------------- status */
 async function loadStatus() {
