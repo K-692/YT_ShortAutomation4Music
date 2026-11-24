@@ -5,16 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Shorts Automation</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23111'/><path d='M12 9l11 7-11 7z' fill='white'/></svg>">
-  <link rel="stylesheet" href="/static/app.css?v=5">
+  <link rel="stylesheet" href="/static/app.css?v=6">
 </head>
 <body>
 <header class="top">
   <div class="wrap top-row">
-    <a class="brand" href="#home">Shorts<span id="channel-label"></span></a>
+    <a class="brand" href="/" data-go="/">Shorts<span id="channel-label"></span></a>
     <nav>
-      <a href="#home" data-view="home">Home</a>
-      <a href="#history" data-view="history">History</a>
-      <a href="#settings" data-view="settings">Settings <i class="dot-todo" id="setup-dot" hidden></i></a>
+      <a href="/" data-go="/" data-view="home">Home</a>
+      <a href="/history" data-go="/history" data-view="history">History</a>
+      <a href="/settings" data-go="/settings" data-view="settings">Settings <i class="dot-todo" id="setup-dot" hidden></i></a>
     </nav>
     <button class="btn primary" id="btn-run">Run now</button>
   </div>
@@ -82,6 +82,6 @@
   </section>
 </main>
 <div id="toast"></div>
-<script src="/static/app.js?v=5"></script>
+<script src="/static/app.js?v=9"></script>
 </body>
 </html>

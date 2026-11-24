@@ -264,19 +264,25 @@ def test_strict_json_failure_falls_back_instead_of_failing_the_run():
     assert "JSON schema" in fake.bodies[1]["messages"][0]["content"]
 
 
-def test_tab_watch_stops_only_after_grace_and_not_on_reload():
+def test_tab_watch_heartbeats():
     from app.watchdog import TabWatch
     t = {"now": 0.0}
-    w = TabWatch(grace_seconds=10, clock=lambda: t["now"])
-    assert not w.should_stop()            # nobody ever connected: never stop
-    w.opened()
-    assert not w.should_stop()            # tab open
-    w.closed(); t["now"] = 5
-    assert not w.should_stop()            # inside the grace period
-    w.opened(); t["now"] = 30             # page reload reconnected in time
+    w = TabWatch(grace_seconds=8, hidden_seconds=180, clock=lambda: t["now"])
+    assert not w.should_stop()                         # nobody ever opened it: never stop
+    w.beat("a"); t["now"] = 5
+    assert not w.should_stop()                         # heartbeat still fresh
+    w.beat("a"); t["now"] = 12
+    assert not w.should_stop()                         # kept beating
+    t["now"] = 25                                      # beats stopped (browser closed / killed)
+    assert w.should_stop()
+    t["now"] = 30; w.beat("b"); w.bye("b"); t["now"] = 31
+    assert not w.should_stop()                         # reload: bye then new page beats in time
+    w.beat("c"); t["now"] = 33
     assert not w.should_stop()
-    w.closed(); t["now"] = 41
-    assert w.should_stop()                # tab really gone
+    w.bye("c"); t["now"] = 36                          # closed with a bye
+    assert w.should_stop()
+    t["now"] = 40; w.beat("h", hidden=True); t["now"] = 120
+    assert not w.should_stop()                         # hidden tab gets the long allowance
 
 
 def test_public_setting_controls_upload_privacy(monkeypatch, tmp_path):

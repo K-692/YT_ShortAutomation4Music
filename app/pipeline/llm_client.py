@@ -138,12 +138,13 @@ class LLMClient:
         last_err: Exception | None = None
 
         structured = self._structured_supported  # may drop to False for this call only
+        effort = settings.llm_effort
         for attempt in range(max_repairs + 2):  # +1 spare for the switch to prompt-enforced JSON
             sys_prompt = system
             body: dict = {
                 "model": settings.groq_model,
                 "max_completion_tokens": settings.llm_max_tokens,
-                "reasoning_effort": settings.llm_effort,
+                "reasoning_effort": effort,
             }
             if structured:
                 body["response_format"] = {"type": "json_schema",
@@ -176,6 +177,11 @@ class LLMClient:
             text = (choice.get("message") or {}).get("content") or ""
             if choice.get("finish_reason") == "content_filter":
                 raise LLMError("The model declined to answer this request")
+            if choice.get("finish_reason") == "length":
+                # Reasoning used up the token budget before the answer: think less on the retry.
+                log.warning("Model ran out of tokens before answering (%s output tokens); retrying with low reasoning effort",
+                            usage.get("completion_tokens"))
+                effort = "low"
             try:
                 raw = _extract_json(text)
                 parsed = model_cls.model_validate(raw)

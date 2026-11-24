@@ -45,6 +45,14 @@ class ClientSecret(BaseModel):
     content: str
 
 
+async def _json_body(request: Request) -> dict:
+    try:  # sendBeacon posts text/plain, so don't rely on the content type
+        d = json.loads((await request.body()) or b"{}")
+        return d if isinstance(d, dict) else {}
+    except ValueError:
+        return {}
+
+
 def create_app(db: Database | None = None, bus: EventBus | None = None, deps: Deps | None = None,
                start_scheduler: bool = True, configure_logging: bool = True) -> FastAPI:
     settings.ensure_dirs()
@@ -366,11 +374,23 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
         reveal_in_finder(target)
         return {"ok": True}
 
+    # ------------------------------------------------ dashboard open/closed
+    @app.post("/api/ping")
+    async def ping(request: Request):
+        d = await _json_body(request)
+        watch.beat(str(d.get("id", ""))[:64], bool(d.get("hidden")))
+        return {"ok": True}
+
+    @app.post("/api/bye")
+    async def bye(request: Request):
+        d = await _json_body(request)
+        watch.bye(str(d.get("id", ""))[:64])
+        return {"ok": True}
+
     # ---------------------------------------------------------------- SSE
     @app.get("/api/events")
     async def events(request: Request):
         q = bus.subscribe()
-        watch.opened()
 
         async def gen():
             try:
@@ -380,13 +400,12 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
                     if await request.is_disconnected():
                         break
                     try:
-                        payload = await asyncio.wait_for(q.get(), timeout=15)
+                        payload = await asyncio.wait_for(q.get(), timeout=3)
                         yield f"data: {payload}\n\n"
                     except asyncio.TimeoutError:
                         yield ": keep-alive\n\n"
             finally:
                 bus.unsubscribe(q)
-                watch.closed()
 
         return StreamingResponse(gen(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
@@ -397,7 +416,9 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
     @app.get("/")
+    @app.get("/history")
+    @app.get("/settings")
     def index():
-        return FileResponse(STATIC / "index.html")
+        return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
 
     return app

@@ -150,7 +150,7 @@ input:focus, select:focus { outline: none; border-color: var(--muted); }
 
 /* stage viewer */
 .stagebox { margin-top: 18px; }
-.stages { display: flex; flex-wrap: wrap; gap: 6px 4px; list-style: none; margin: 8px 0 0; padding: 0; }
+.stages { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; list-style: none; margin: 8px 0 0; padding: 0; }
 .stages li { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 3px 9px; border-radius: 99px;
   background: var(--soft); color: var(--muted); }
 .stages li i { width: 7px; height: 7px; border-radius: 50%; background: var(--line); }
@@ -163,3 +163,6 @@ input:focus, select:focus { outline: none; border-color: var(--muted); }
 .runcard { padding: 14px 18px; }
 .runcard .head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
 .runcard .t { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stages li:not(:last-child)::after { content: "→"; margin-left: 8px; margin-right: -8px; color: var(--muted); opacity: .7; font-size: 14px; }
+.stages li { position: relative; background: none; padding: 0; gap: 6px; }
+.stages li > span { display: inline-flex; align-items: center; gap: 6px; background: var(--soft); padding: 3px 9px; border-radius: 99px; }

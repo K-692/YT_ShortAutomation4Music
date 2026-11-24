@@ -29,14 +29,26 @@ function toast(msg, err = false) {
 
 /* ------------------------------------------------------------------ views */
 function showView() {
-  const view = location.hash === "#settings" ? "settings" : location.hash === "#history" ? "history" : "home";
+  const p = location.pathname.replace(/\/+$/, "");
+  const view = p === "/settings" ? "settings" : p === "/history" ? "history" : "home";
   $("#view-home").hidden = view !== "home";
   $("#view-history").hidden = view !== "history";
   $("#view-settings").hidden = view !== "settings";
   if (view === "history") loadHistoryTab().catch((e) => toast(e.message, true));
   document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.dataset.view === view));
 }
-window.addEventListener("hashchange", showView);
+window.addEventListener("popstate", showView);
+// Clean URLs (/, /history, /settings) instead of #fragments; old #links still work.
+function go(path, replace = false) {
+  if (location.pathname !== path) history[replace ? "replaceState" : "pushState"](null, "", path);
+  showView();
+}
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("a[data-go]");
+  if (!a || e.metaKey || e.ctrlKey || e.shiftKey) return;
+  e.preventDefault(); go(a.dataset.go);
+});
+{ const h = { "#settings": "/settings", "#history": "/history", "#home": "/" }[location.hash]; if (h) history.replaceState(null, "", h); }
 
 /* ------------------------------------------------------------ stage viewer */
 // stages: [{name,status,error}] for one run. Shows every pipeline stage as done / stopped / skipped / pending.
@@ -45,7 +57,7 @@ function stageViewer(stages) {
   return `<ul class="stages">${state.stages.map((def) => {
     const x = by[def.name], st = x ? x.status : "pending";
     const mark = { succeeded: "done", failed: "stopped", skipped: "skipped", running: "running", pending: "not reached" }[st] || st;
-    return `<li class="${esc(st)}" title="${esc(def.label)} — ${mark}${x?.error ? ": " + esc(x.error) : ""}"><i></i>${esc(def.label)}</li>`;
+    return `<li class="${esc(st)}" title="${esc(def.label)} — ${mark}${x?.error ? ": " + esc(x.error) : ""}"><span><i></i>${esc(def.label)}</span></li>`;
   }).join("")}</ul>`;
 }
 // What actually happened to a run: published / uploaded privately / processed only / stopped.
@@ -55,15 +67,17 @@ function outcomeOf(r, stages) {
   if (r.youtube_video_id && !r.dry_run) {
     return r.privacy_status === "public" ? ["pub", "Published"] : ["proc", "Uploaded — private, not published"];
   }
-  if (by.render === "succeeded") return ["proc", r.dry_run ? "Processed only (test mode, not uploaded)" : "Processed only — not uploaded"];
   if (r.status === "running" || r.status === "queued") return ["proc", "In progress"];
   const at = failed ? state.stages.find((d) => d.name === failed.name)?.label : null;
+  if (at) return ["stop", `Stopped at ${at}`];
+  if (by.render === "succeeded") return ["proc", r.dry_run ? "Processed only (test mode, not uploaded)" : "Processed only — not uploaded"];
   return ["stop", at ? `Stopped at ${at}` : r.status === "skipped" ? "Skipped" : "Stopped before rendering"];
 }
 
 /* ---------------------------------------------------------- history (saved) */
 const mmss = (s) => { const m = Math.floor(s / 60); return `${m}:${String(Math.round(s - m * 60)).padStart(2, "0")}`; };
 async function loadHistoryTab() {
+  if (!state.stages.length) await loadStatus();
   const runs = await api("/api/history/runs");
   $("#history-runs").innerHTML = runs.length ? runs.map((r) => {
     const [cls, text] = outcomeOf(r, r.stages);
@@ -214,7 +228,7 @@ function bindControls() {
   $("#btn-run").addEventListener("click", async () => {
     try {
       const r = await api("/api/runs", { method: "POST" });
-      toast("Started"); state.follow = true; location.hash = "#home";
+      toast("Started"); state.follow = true; go("/");
       await refreshAll(); selectRun(r.run_id, true);
     } catch (e) { toast(e.message, true); }
   });
@@ -236,6 +250,16 @@ function bindControls() {
 const refreshDetail = debounce(() => loadDetail().catch(console.error), 300);
 const refreshRuns = debounce(() => loadRuns().catch(console.error), 400);
 const refreshStatus = debounce(() => loadStatus().catch(console.error), 400);
+
+/* Tell the server this page is open; when every page is closed the server stops itself. */
+const clientId = Math.random().toString(36).slice(2) + Date.now().toString(36);
+function beat() {
+  fetch("/api/ping", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: clientId, hidden: document.hidden }) }).catch(() => {});
+}
+setInterval(beat, 2000); beat();
+document.addEventListener("visibilitychange", beat);
+window.addEventListener("pagehide", () => navigator.sendBeacon("/api/bye", JSON.stringify({ id: clientId })));
 
 function connect() {
   const es = new EventSource("/api/events");
@@ -403,7 +427,7 @@ async function youtubeAction(kind) {
 showView();
 bindControls();
 bindSetup();
-refreshAll().then(() => { if (state.status && !state.status.config.configured && !location.hash) location.hash = "#settings"; });
+refreshAll().then(() => { if (state.status && !state.status.config.configured && location.pathname === "/") go("/settings", true); });
 loadSetup().catch((e) => toast("Could not load settings: " + e.message, true));
 connect();
 setInterval(() => loadStatus().catch(() => {}), 30000);
