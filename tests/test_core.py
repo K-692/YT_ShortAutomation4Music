@@ -331,3 +331,12 @@ def test_startup_cleanup_removes_all_videos_but_keeps_history(db, tmp_path, monk
     runner.cleanup_storage(None)
     assert not list(settings.output_dir.iterdir()) and not list(settings.work_dir.iterdir())
     assert db.segments_for_source("v1")  # the saved info is the reference point and stays
+
+
+def test_stage_summary_per_run(db):
+    rid = db.create_run("manual", True)
+    sid = db.start_stage(rid, "render", "Render")
+    db.finish_stage(sid, "succeeded")
+    out = db.stage_summary([rid])
+    assert out[rid][0]["name"] == "render" and out[rid][0]["status"] == "succeeded"
+    assert db.stage_summary([]) == {}

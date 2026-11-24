@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Shorts Automation</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23111'/><path d='M12 9l11 7-11 7z' fill='white'/></svg>">
-  <link rel="stylesheet" href="/static/app.css?v=4">
+  <link rel="stylesheet" href="/static/app.css?v=5">
 </head>
 <body>
 <header class="top">
@@ -37,6 +37,8 @@
       <div class="bar"><i id="progress-bar"></i></div>
     </div>
 
+    <div id="home-stages" class="stagebox"></div>
+
     <div class="short" id="short">
       <div class="player" id="player"><div class="empty">No Short yet.<br>Click <b>Run now</b> to make one.</div></div>
       <div class="short-info" id="short-info"></div>
@@ -56,6 +58,9 @@
     <div class="status-line"><span id="history-summary">—</span></div>
     <p class="hint">Saved permanently. Each part of a video is used for one Short only, so segments never overlap.
       Videos and Shorts on disk are deleted every time the app starts; this list is kept.</p>
+    <h2>Runs</h2>
+    <div id="history-runs"></div>
+    <h2>Videos and saved segments</h2>
     <div id="history-list"></div>
   </section>
 
@@ -77,6 +82,6 @@
   </section>
 </main>
 <div id="toast"></div>
-<script src="/static/app.js?v=3"></script>
+<script src="/static/app.js?v=5"></script>
 </body>
 </html>

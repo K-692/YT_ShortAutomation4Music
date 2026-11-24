@@ -38,9 +38,39 @@ function showView() {
 }
 window.addEventListener("hashchange", showView);
 
+/* ------------------------------------------------------------ stage viewer */
+// stages: [{name,status,error}] for one run. Shows every pipeline stage as done / stopped / skipped / pending.
+function stageViewer(stages) {
+  const by = Object.fromEntries((stages || []).map((x) => [x.name, x]));
+  return `<ul class="stages">${state.stages.map((def) => {
+    const x = by[def.name], st = x ? x.status : "pending";
+    const mark = { succeeded: "done", failed: "stopped", skipped: "skipped", running: "running", pending: "not reached" }[st] || st;
+    return `<li class="${esc(st)}" title="${esc(def.label)} — ${mark}${x?.error ? ": " + esc(x.error) : ""}"><i></i>${esc(def.label)}</li>`;
+  }).join("")}</ul>`;
+}
+// What actually happened to a run: published / uploaded privately / processed only / stopped.
+function outcomeOf(r, stages) {
+  const by = Object.fromEntries((stages || []).map((x) => [x.name, x.status]));
+  const failed = (stages || []).find((x) => x.status === "failed");
+  if (r.youtube_video_id && !r.dry_run) {
+    return r.privacy_status === "public" ? ["pub", "Published"] : ["proc", "Uploaded — private, not published"];
+  }
+  if (by.render === "succeeded") return ["proc", r.dry_run ? "Processed only (test mode, not uploaded)" : "Processed only — not uploaded"];
+  if (r.status === "running" || r.status === "queued") return ["proc", "In progress"];
+  const at = failed ? state.stages.find((d) => d.name === failed.name)?.label : null;
+  return ["stop", at ? `Stopped at ${at}` : r.status === "skipped" ? "Skipped" : "Stopped before rendering"];
+}
+
 /* ---------------------------------------------------------- history (saved) */
 const mmss = (s) => { const m = Math.floor(s / 60); return `${m}:${String(Math.round(s - m * 60)).padStart(2, "0")}`; };
 async function loadHistoryTab() {
+  const runs = await api("/api/history/runs");
+  $("#history-runs").innerHTML = runs.length ? runs.map((r) => {
+    const [cls, text] = outcomeOf(r, r.stages);
+    return `<div class="card runcard"><div class="head"><span class="t">${esc(r.track_title || "No track chosen")}</span><span class="hint">${fmtTime(r.created_at)}</span></div>
+      <div class="outcome ${cls}">${esc(text)}${r.clip_start != null ? ` · ${mmss(r.clip_start)} – ${mmss(r.clip_end)}` : ""}</div>
+      ${r.error ? `<div class="error-text">${esc(r.error)}</div>` : ""}${stageViewer(r.stages)}</div>`;
+  }).join("") : `<div class="hint">No runs yet.</div>`;
   const items = await api("/api/history");
   const total = items.reduce((n, g) => n + g.segments.length, 0);
   $("#history-summary").textContent = items.length ? `${items.length} video${items.length > 1 ? "s" : ""} · ${total} Short${total > 1 ? "s" : ""} uploaded` : "No Shorts uploaded yet";
@@ -109,6 +139,8 @@ async function loadDetail() {
   if (!state.runId) return;
   const d = await api(`/api/runs/${state.runId}`);
   renderProgress(d);
+  const [cls, text] = outcomeOf({ ...d.run, privacy_status: d.upload?.privacy_status }, d.stages);
+  $("#home-stages").innerHTML = `<div class="outcome ${cls}">${esc(text)}</div>${stageViewer(d.stages)}`;
   renderShort(d);
 }
 

@@ -168,6 +168,17 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
             g["covered_seconds"] = round(sum(s["clip_end"] - s["clip_start"] for s in g["segments"]), 1)
         return items
 
+    @app.get("/api/history/runs")
+    def history_runs(limit: int = Query(30, le=200)):
+        """Recent runs with their stage outcomes, so the UI can show what was published vs only processed."""
+        runs = [r for r in db.list_runs(limit * 2) if r["status"] != "skipped" or r["trigger"] == "manual"][:limit]
+        stages = db.stage_summary([r["id"] for r in runs])
+        return [{"id": r["id"], "created_at": r["created_at"], "status": r["status"], "dry_run": bool(r["dry_run"]),
+                 "track_title": r["track_title"], "clip_start": r["clip_start"], "clip_end": r["clip_end"],
+                 "youtube_video_id": r["youtube_video_id"], "error": r["error"], "skip_reason": r["skip_reason"],
+                 "privacy_status": (db.upload_for_run(r["id"]) or {}).get("privacy_status"),
+                 "stages": stages.get(r["id"], [])} for r in runs]
+
     @app.get("/api/runs/{run_id}")
     def run_detail(run_id: int):
         run = db.get_run(run_id)

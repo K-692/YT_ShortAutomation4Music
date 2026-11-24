@@ -147,3 +147,19 @@ input:focus, select:focus { outline: none; border-color: var(--muted); }
 .seg-time { font-variant-numeric: tabular-nums; color: var(--muted); }
 .seg-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 680px) { .segs li { grid-template-columns: 1fr auto; } .segs .hint { display: none; } }
+
+/* stage viewer */
+.stagebox { margin-top: 18px; }
+.stages { display: flex; flex-wrap: wrap; gap: 6px 4px; list-style: none; margin: 8px 0 0; padding: 0; }
+.stages li { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 3px 9px; border-radius: 99px;
+  background: var(--soft); color: var(--muted); }
+.stages li i { width: 7px; height: 7px; border-radius: 50%; background: var(--line); }
+.stages li.succeeded { color: var(--text); } .stages li.succeeded i { background: var(--ok); }
+.stages li.failed { color: var(--bad); } .stages li.failed i { background: var(--bad); }
+.stages li.skipped i { background: var(--warn); }
+.stages li.running i { background: var(--ok); animation: pulse 1.2s infinite; }
+.outcome { font-size: 13px; font-weight: 550; }
+.outcome.pub { color: var(--ok); } .outcome.proc { color: var(--warn); } .outcome.stop { color: var(--bad); }
+.runcard { padding: 14px 18px; }
+.runcard .head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.runcard .t { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

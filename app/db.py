@@ -255,6 +255,17 @@ class Database:
             rows = conn.execute("SELECT * FROM runs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
         return [_row(r) for r in rows]
 
+    def stage_summary(self, run_ids: list[int]) -> dict[int, list[dict]]:
+        """Compact per-run stage list (name, status, error) for the stage viewer."""
+        out: dict[int, list[dict]] = {i: [] for i in run_ids}
+        if not run_ids:
+            return out
+        with self.connect() as conn:
+            q = ",".join("?" * len(run_ids))
+            for r in conn.execute(f"SELECT run_id,name,status,error FROM stages WHERE run_id IN ({q}) ORDER BY id", run_ids):
+                out[r["run_id"]].append({"name": r["name"], "status": r["status"], "error": r["error"]})
+        return out
+
     def run_exists_for_slot(self, slot_key: str) -> bool:
         with self.connect() as conn:
             return conn.execute("SELECT 1 FROM runs WHERE slot_key=?", (slot_key,)).fetchone() is not None
