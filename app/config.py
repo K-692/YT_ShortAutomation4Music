@@ -94,6 +94,7 @@ class Settings:
     visualizer_style: str = field(default_factory=lambda: _str("VISUALIZER_STYLE", "waves"))  # waves | bars
 
     # --- Scheduler ------------------------------------------------------------
+    youtube_playlist: str = field(default_factory=lambda: _str("YOUTUBE_PLAYLIST", "Glimpses!"))  # ID or name; "" = none
     youtube_privacy: str = field(default_factory=lambda: _str("YOUTUBE_PRIVACY", "private"))  # private | public
     stop_on_tab_close: bool = field(default_factory=lambda: _bool("STOP_ON_TAB_CLOSE", True))
     timezone: str = field(default_factory=lambda: _str("TIMEZONE", "Asia/Kolkata"))

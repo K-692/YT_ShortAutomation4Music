@@ -152,6 +152,16 @@ class FakeYouTube:
             progress_cb(1.0)
         return f"yt{len(self.uploads):09d}"
 
+    real = False
+    playlist_adds: list = []
+
+    def resolve_playlist(self, wanted):
+        return {"id": "PLglimpses", "title": "Glimpses!"} if wanted.lower() in ("glimpses!", "plglimpses") else None
+
+    def add_to_playlist(self, pid, vid):
+        self.playlist_adds.append((pid, vid))
+        return True
+
     def verify_privacy(self, vid):
         return {"found": True, "privacyStatus": self.privacy_after_upload, "publishAt": None, "uploadStatus": "uploaded"}
 

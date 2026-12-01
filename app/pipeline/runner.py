@@ -42,6 +42,7 @@ STAGES: list[tuple[str, str]] = [
     ("metadata", "Metadata generation"),
     ("upload", "YouTube upload"),
     ("privacy", "Privacy verification"),
+    ("playlist", "Add to playlist"),
 ]
 STAGE_INDEX = {name: i for i, (name, _) in enumerate(STAGES)}
 LABELS = dict(STAGES)
@@ -520,6 +521,8 @@ class PipelineRunner:
                 st.skip("Dry-run mode: nothing uploaded")
             with self.stage(run_id, "privacy") as st:
                 st.skip("Dry-run mode: no upload to verify")
+            with self.stage(run_id, "playlist") as st:
+                st.skip("Dry-run mode: nothing uploaded")
             return
 
         if prior_youtube_id:
@@ -529,6 +532,7 @@ class PipelineRunner:
             with self.stage(run_id, "privacy") as st:
                 st.skip("Verified by the original run")
             self.db.update_run(run_id, youtube_video_id=prior_youtube_id)
+            self._playlist_stage(run_id, prior_youtube_id)
             return
 
         with self.stage(run_id, "upload") as st:
@@ -594,6 +598,32 @@ class PipelineRunner:
                 if res2.get("privacyStatus") != want:
                     raise StageFailed(f"Video {video_id} is {res2.get('privacyStatus')}, could not set it to {want}")
             self.db.update_upload(self.db.upload_for_run(run_id)["id"], privacy_status=res.get("privacyStatus", want))
+        self._playlist_stage(run_id, video_id)
+
+    def _playlist_stage(self, run_id: int, video_id: str) -> None:
+        """Put the Short in the chosen playlist. Never fails the run: the upload itself already succeeded."""
+        from .youtube_api import can_manage_playlists
+        with self.stage(run_id, "playlist") as st:
+            wanted = (settings.youtube_playlist or "").strip()
+            if not wanted:
+                st.skip("No playlist chosen in Settings")
+                return
+            if getattr(self.yt, "real", True) and not can_manage_playlists():
+                st.skip("YouTube permission for playlists not granted yet — click Reconnect YouTube once")
+                log.warning("Not added to playlist: reconnect YouTube to grant playlist access")
+                return
+            try:
+                pl = self.yt.resolve_playlist(wanted)
+                if not pl:
+                    st.skip(f"Playlist “{wanted}” not found on the channel")
+                    log.warning("Playlist %r not found on the channel; Short not added to a playlist", wanted)
+                    return
+                added = self.yt.add_to_playlist(pl["id"], video_id)
+                st.details.update({"playlist": pl["title"], "playlist_id": pl["id"], "added": added})
+                log.info("Added to playlist “%s”", pl["title"]) if added else log.info("Already in playlist “%s”", pl["title"])
+            except Exception as e:  # noqa: BLE001
+                st.skip(f"Could not add to playlist: {str(e)[:300]}")
+                log.warning("Could not add the Short to playlist %r: %s", wanted, e)
 
     # --------------------------------------------------------------- helpers
     def _public_yt(self) -> YouTubeService | None:

@@ -71,6 +71,8 @@ FIELDS: list[Field] = [
     Field("youtube_privacy", "Who can see uploaded Shorts", "schedule", "select",
           "private = only you (you publish in YouTube Studio). public = live on YouTube immediately after upload.",
           options=["private", "public"]),
+    Field("youtube_playlist", "Add each Short to playlist", "schedule", "playlist",
+          "Choose one of your channel's playlists (the list is read live from YouTube), or none."),
     Field("stop_on_tab_close", "Stop the app when the dashboard tab is closed", "schedule", "bool",
           "Closing the tab ends any run in progress and quits the app. Scheduled runs only happen while a dashboard tab is open."),
     Field("timezone", "Time zone", "schedule", help="IANA name, e.g. Asia/Kolkata, America/New_York.", required=True),

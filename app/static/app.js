@@ -119,6 +119,10 @@ async function loadStatus() {
       ? `<div class="warn row-warn"><span>YouTube sign-in expired. Reconnect to keep uploading — the failed Short is retried automatically.</span>
          <button class="btn small primary" data-yt="connect" type="button" ${s.youtube_auth.state === "waiting" ? "disabled" : ""}>${s.youtube_auth.state === "waiting" ? "Waiting for Google…" : "Reconnect YouTube"}</button></div>
          ${s.youtube_auth.state === "waiting" && s.youtube_auth.url ? `<div class="warn">No sign-in window? <a href="${esc(s.youtube_auth.url)}" target="_blank" rel="noopener">Open the Google sign-in page</a> and finish there.</div>` : ""}` : "")
+    + (!s.youtube_auth?.expired && s.youtube_auth?.needs_playlist_access
+      ? `<div class="warn row-warn"><span>Reconnect YouTube once to let the app add Shorts to your playlist.</span>
+         <button class="btn small primary" data-yt="connect" type="button" ${s.youtube_auth.state === "waiting" ? "disabled" : ""}>${s.youtube_auth.state === "waiting" ? "Waiting for Google…" : "Reconnect YouTube"}</button></div>`
+        + (s.youtube_auth.state === "waiting" && s.youtube_auth.url ? `<div class="warn">No sign-in window? <a href="${esc(s.youtube_auth.url)}" target="_blank" rel="noopener">Open the Google sign-in page</a>.</div>` : "") : "")
     + s.warnings.map((w) => `<div class="warn">${esc(w)}</div>`).join("");
   $("#channel-label").textContent = s.config.channel_title || "";
   $("#setup-dot").hidden = s.config.configured;
@@ -317,10 +321,28 @@ function fieldInput(f, v) {
   const id = `cfg-${f.key}`;
   if (f.type === "bool") return `<label class="switch"><input type="checkbox" id="${id}" ${v ? "checked" : ""}><span></span></label>`;
   if (f.type === "select") return `<select id="${id}">${f.options.map((o) => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+  if (f.type === "playlist") {
+    loadPlaylists(id, v);
+    return `<select id="${id}" data-current="${esc(v || "")}"><option value="${esc(v || "")}">${v ? esc(v) : "Don't add to a playlist"}</option></select>`;
+  }
   if (f.type === "secret") return `<div class="secret-row"><input type="password" id="${id}" autocomplete="off" placeholder="${v?.set ? "Saved " + esc(v.hint || "") : "Not set"}">${v?.set ? `<button class="btn small" data-clear="${f.key}" type="button">Remove</button>` : ""}</div>`;
   if (f.type === "int") return `<input type="number" id="${id}" value="${esc(v)}" ${f.min != null ? `min="${f.min}"` : ""} ${f.max != null ? `max="${f.max}"` : ""}>`;
   const val = Array.isArray(v) ? v.join(", ") : v ?? "";
   return `<input type="text" id="${id}" value="${esc(val)}" placeholder="${esc(f.placeholder || "")}" spellcheck="false">`;
+}
+
+// Fill the playlist dropdown with the channel's current playlists (names are read live from YouTube).
+async function loadPlaylists(id, current) {
+  try {
+    const r = await api("/api/youtube/playlists");
+    const el = document.getElementById(id); if (!el) return;
+    const cur = (current || "").trim(), norm = (t) => t.toLowerCase().split(/\s+/).join(" ");
+    const match = r.playlists.find((p) => p.id === cur) || r.playlists.find((p) => norm(p.title) === norm(cur));
+    el.innerHTML = `<option value="">Don't add to a playlist</option>` +
+      r.playlists.map((p) => `<option value="${esc(p.id)}" ${match && match.id === p.id ? "selected" : ""}>${esc(p.title)}${p.count != null ? ` (${p.count})` : ""}</option>`).join("") +
+      (cur && !match ? `<option value="${esc(cur)}" selected>${esc(cur)} — not found on the channel</option>` : "");
+    if (!r.connected) el.insertAdjacentHTML("afterbegin", `<option disabled>Connect YouTube to list playlists</option>`);
+  } catch (e) { /* keep the saved value shown */ }
 }
 
 function renderSetup(cfg) {

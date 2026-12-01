@@ -25,7 +25,9 @@ SCOPES = [
     "https://www.googleapis.com/auth/youtube.upload",
     "https://www.googleapis.com/auth/youtube.readonly",
     "https://www.googleapis.com/auth/yt-analytics.readonly",
+    "https://www.googleapis.com/auth/youtube",  # manage playlists (add each Short to the chosen playlist)
 ]
+PLAYLIST_SCOPE = "https://www.googleapis.com/auth/youtube"
 RETRIABLE_STATUS = {429, 500, 502, 503, 504}
 RETRIABLE_EXC = (http.client.HTTPException, ConnectionError, TimeoutError, OSError)
 SOURCE_TAG_PREFIX = "iksrc"
@@ -66,7 +68,9 @@ def load_credentials(interactive: bool = False, timeout_seconds: int | None = No
     token = settings.google_token_file
     creds = None
     if token.exists():
-        creds = Credentials.from_authorized_user_file(str(token), SCOPES)
+        creds = Credentials.from_authorized_user_file(str(token))
+    if creds and interactive and not set(SCOPES) <= set(creds.scopes or []):
+        creds = None  # reconnecting to grant permissions the saved sign-in doesn't have: ask Google again
     if creds and creds.valid:
         return creds
     if creds and creds.expired and creds.refresh_token:
@@ -116,7 +120,7 @@ def check_credentials() -> str:
     try:
         from google.auth.transport.requests import Request
         from google.oauth2.credentials import Credentials
-        creds = Credentials.from_authorized_user_file(str(settings.google_token_file), SCOPES)
+        creds = Credentials.from_authorized_user_file(str(settings.google_token_file))
         if creds.refresh_token:
             creds.refresh(Request())
             _save_token(creds)
@@ -131,6 +135,17 @@ def check_credentials() -> str:
             return "expired"
         log.warning("Could not check the YouTube sign-in (will try again later): %s", e)
         return "ok"
+
+
+def granted_scopes() -> list[str]:
+    try:
+        return list(json.loads(settings.google_token_file.read_text()).get("scopes") or [])
+    except (OSError, ValueError):
+        return []
+
+
+def can_manage_playlists() -> bool:
+    return PLAYLIST_SCOPE in granted_scopes()
 
 
 def _save_token(creds) -> None:
@@ -384,6 +399,39 @@ class YouTubeService:
         if "id" not in response:
             raise RuntimeError(f"Unexpected upload response: {json.dumps(response)[:300]}")
         return response["id"]
+
+    # -------------------------------------------------------------- playlists
+    def my_playlists(self) -> list[dict]:
+        """Every playlist on the connected channel (live names, so renames show up)."""
+        out, page = [], None
+        while True:
+            resp = with_retries(lambda: self.data.playlists().list(
+                part="snippet,contentDetails", mine=True, maxResults=50, pageToken=page).execute(), "playlists.list")
+            out += [{"id": it["id"], "title": it["snippet"].get("title", ""),
+                     "count": it.get("contentDetails", {}).get("itemCount")} for it in resp.get("items", [])]
+            page = resp.get("nextPageToken")
+            if not page or len(out) >= 500:
+                return out
+
+    def resolve_playlist(self, wanted: str) -> dict | None:
+        """The configured playlist, matched by ID first, then by name (case and spacing ignored)."""
+        wanted = (wanted or "").strip()
+        if not wanted:
+            return None
+        lists = self.my_playlists()
+        norm = lambda t: " ".join(t.lower().split())
+        return next((p for p in lists if p["id"] == wanted), None) or \
+            next((p for p in lists if norm(p["title"]) == norm(wanted)), None)
+
+    def add_to_playlist(self, playlist_id: str, video_id: str) -> bool:
+        """Add the video unless it is already there. Returns True if it was added now."""
+        have = with_retries(lambda: self.data.playlistItems().list(
+            part="id", playlistId=playlist_id, videoId=video_id, maxResults=1).execute(), "playlistItems.list")
+        if have.get("items"):
+            return False
+        body = {"snippet": {"playlistId": playlist_id, "resourceId": {"kind": "youtube#video", "videoId": video_id}}}
+        with_retries(lambda: self.data.playlistItems().insert(part="snippet", body=body).execute(), "playlistItems.insert")
+        return True
 
     def verify_privacy(self, video_id: str) -> dict:
         resp = with_retries(lambda: self.data.videos().list(part="status", id=video_id).execute(), "videos.list(status)")

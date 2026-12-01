@@ -53,6 +53,11 @@ async def _json_body(request: Request) -> dict:
         return {}
 
 
+def _can_manage_playlists() -> bool:
+    from .pipeline.youtube_api import can_manage_playlists
+    return can_manage_playlists()
+
+
 def create_app(db: Database | None = None, bus: EventBus | None = None, deps: Deps | None = None,
                start_scheduler: bool = True, configure_logging: bool = True) -> FastAPI:
     settings.ensure_dirs()
@@ -187,6 +192,8 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
             "stages": [{"name": n, "label": l} for n, l in STAGES],
             "config": settings.public_summary(),
             "youtube_auth": dict(yt_auth, connected=settings.google_token_file.exists(), expired=yt_expired,
+                                 needs_playlist_access=bool(settings.youtube_playlist) and settings.google_token_file.exists()
+                                 and not _can_manage_playlists(),
                                  client_secret_present=settings.google_client_secrets.exists()),
             "secret_backend": store.secrets.backend,
             "tools": tools,
@@ -349,6 +356,19 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
         threading.Thread(target=worker, daemon=True, name="youtube-oauth").start()
         manager.publish_status()
         return {"message": yt_auth["message"]}
+
+    @app.get("/api/youtube/playlists")
+    def youtube_playlists():
+        """Live list of the channel's playlists for the Settings dropdown."""
+        from .pipeline.youtube_api import YouTubeService, can_manage_playlists
+        if not settings.google_token_file.exists():
+            return {"playlists": [], "connected": False, "can_manage": False}
+        try:
+            lists = YouTubeService().my_playlists()
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(502, f"Could not read playlists from YouTube: {str(e)[:200]}")
+        return {"playlists": sorted(lists, key=lambda p: p["title"].lower()), "connected": True,
+                "can_manage": can_manage_playlists()}
 
     @app.post("/api/youtube/disconnect")
     def youtube_disconnect():

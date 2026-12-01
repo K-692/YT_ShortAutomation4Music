@@ -201,3 +201,24 @@ def test_live_run_fails_fast_when_sign_in_expired(db, make_runner, monkeypatch, 
     assert ctx.runner.execute(run_id) == "failed"
     assert db.get_run(run_id)["error"].startswith("YouTubeAuthError: YouTube sign-in expired")
     assert ctx.downloads == []  # nothing was processed for nothing
+
+
+def test_uploaded_short_is_added_to_the_chosen_playlist(db, make_runner, monkeypatch):
+    yt = FakeYouTube()
+    yt.playlist_adds = []
+    ctx = make_runner(youtube=yt)
+    monkeypatch.setattr(settings, "youtube_playlist", "Glimpses!")
+    run_id = db.create_run("manual", dry_run=False)
+    assert ctx.runner.execute(run_id) == "succeeded"
+    vid = db.get_run(run_id)["youtube_video_id"]
+    assert yt.playlist_adds == [("PLglimpses", vid)] and stage_status(db, run_id)["playlist"] == "succeeded"
+
+
+def test_missing_playlist_never_fails_the_run(db, make_runner, monkeypatch):
+    yt = FakeYouTube()
+    yt.playlist_adds = []
+    ctx = make_runner(youtube=yt)
+    monkeypatch.setattr(settings, "youtube_playlist", "Does Not Exist")
+    run_id = db.create_run("manual", dry_run=False)
+    assert ctx.runner.execute(run_id) == "succeeded"
+    assert yt.playlist_adds == [] and stage_status(db, run_id)["playlist"] == "skipped"

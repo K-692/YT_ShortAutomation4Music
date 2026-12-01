@@ -192,7 +192,7 @@ def test_api_status_and_controls(client, db):
     assert s["dry_run"] is True
     assert "groq_api_key" not in str(s).lower().replace("groq_configured", "")
     assert settings.groq_api_key not in str(s)
-    assert len(s["stages"]) == 11
+    assert len(s["stages"]) == 12
     assert client.post("/api/scheduler/pause").json() == {"paused": True}
     assert client.get("/api/status").json()["status"] == "Paused"
     assert client.post("/api/scheduler/resume").json() == {"paused": False}
