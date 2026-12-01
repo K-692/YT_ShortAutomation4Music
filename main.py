@@ -26,7 +26,7 @@ def main() -> int:
         app = create_app()
         print(f"\n  Dashboard:  http://{settings.host}:{settings.port}\n  Press Ctrl+C to stop.\n", flush=True)
         uvicorn.run(app, host=settings.host, port=settings.port, log_level="warning",
-                    timeout_graceful_shutdown=30, access_log=False)
+                    timeout_graceful_shutdown=5, access_log=False)
     finally:
         lock.release()
     return 0

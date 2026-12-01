@@ -115,7 +115,10 @@ async function loadStatus() {
   const mode = $("#mode");
   mode.textContent = s.dry_run ? "Test mode — not uploading" : `Live — ${s.config.youtube_privacy === "public" ? "public" : "private"} uploads`;
   mode.className = "mode" + (s.dry_run ? "" : " live");
-  $("#warnings").innerHTML = s.warnings.map((w) => `<div class="warn">${esc(w)}</div>`).join("");
+  $("#warnings").innerHTML = (s.youtube_auth?.expired
+      ? `<div class="warn row-warn"><span>YouTube sign-in expired. Reconnect to keep uploading — the failed Short is retried automatically.</span>
+         <button class="btn small primary" data-yt="connect" type="button" ${s.youtube_auth.state === "waiting" ? "disabled" : ""}>${s.youtube_auth.state === "waiting" ? "Waiting for Google…" : "Reconnect YouTube"}</button></div>` : "")
+    + s.warnings.map((w) => `<div class="warn">${esc(w)}</div>`).join("");
   $("#channel-label").textContent = s.config.channel_title || "";
   $("#setup-dot").hidden = s.config.configured;
   $("#btn-run").disabled = s.status === "Running" || !s.config.configured;
@@ -422,6 +425,8 @@ async function youtubeAction(kind) {
     toast(res.message || "Done"); loadStatus();
   } catch (err) { toast(err.message, true); }
 }
+
+$("#warnings").addEventListener("click", (e) => { const b = e.target.closest("[data-yt]"); if (b) youtubeAction(b.dataset.yt); });
 
 /* ------------------------------------------------------------------- boot */
 showView();

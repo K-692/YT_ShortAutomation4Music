@@ -82,7 +82,7 @@ def test_private_upload_and_no_track_reuse(db, make_runner):
     assert len(yt.uploads) == 1
     body = yt.uploads[0]["body"]
     assert body["status"]["privacyStatus"] == "private" and "publishAt" not in body["status"]
-    assert "iksrcvid00000000s18e42" in body["snippet"]["tags"]  # tag identifies the exact segment
+    assert not any("iksrc" in t for t in body["snippet"]["tags"])  # no hidden marker tags any more
     up = db.upload_for_run(run_id)
     assert up["status"] == "success" and up["privacy_status"] == "private" and up["youtube_video_id"]
     assert stage_status(db, run_id)["privacy"] == "succeeded"
@@ -191,3 +191,13 @@ def test_retry_stays_on_the_same_video_without_asking_the_model(db, make_runner)
     assert db.get_run(retry)["source_video_id"] == "vid00000001"
     sel = next(d for d in db.list_decisions(retry) if d["kind"] == "source_selection")
     assert "Retrying the same video" in sel["response"]["explanation"] and sel["usage"]["calls"] == 0
+
+
+def test_live_run_fails_fast_when_sign_in_expired(db, make_runner, monkeypatch, tmp_path):
+    ctx = make_runner()
+    monkeypatch.setattr(settings, "google_token_file", tmp_path / "token.json")
+    (tmp_path / "token.expired.json").write_text("{}")
+    run_id = db.create_run("manual", dry_run=False)
+    assert ctx.runner.execute(run_id) == "failed"
+    assert db.get_run(run_id)["error"].startswith("YouTubeAuthError: YouTube sign-in expired")
+    assert ctx.downloads == []  # nothing was processed for nothing

@@ -43,6 +43,20 @@ def source_tag(source_video_id: str, clip_start: float | None = None, clip_end: 
     return tag
 
 
+def clean_tags(tags: list[str]) -> list[str]:
+    """Keep only plain words (letters and spaces) — no IDs, numbers or codes."""
+    out: list[str] = []
+    for t in tags:
+        t = "".join(ch for ch in str(t).lstrip("#") if ch.isalpha() or ch == " ").strip()
+        if t and t.lower() not in {o.lower() for o in out}:
+            out.append(t)
+    return out
+
+
+def _expired_token_path() -> Path:
+    return settings.google_token_file.with_name("token.expired.json")
+
+
 def load_credentials(interactive: bool = False, timeout_seconds: int | None = None):
     from google.auth.exceptions import RefreshError
     from google.auth.transport.requests import Request
@@ -61,10 +75,17 @@ def load_credentials(interactive: bool = False, timeout_seconds: int | None = No
             log.info("YouTube OAuth access token refreshed")
             return creds
         except RefreshError as e:
+            if "invalid_grant" in str(e):
+                try:  # the saved sign-in is dead; keep a copy but stop using it
+                    token.replace(_expired_token_path())
+                except OSError:
+                    pass
+                log.error("YouTube sign-in expired or was revoked by Google: %s", e)
             if not interactive:
-                raise YouTubeAuthError(f"OAuth token refresh failed; re-run scripts/authorize_youtube.py ({e})") from e
+                raise YouTubeAuthError("YouTube sign-in expired — open Settings and click Connect YouTube to sign in again. "
+                                       "The failed Short is retried automatically after you reconnect.") from e
     if not interactive:
-        raise YouTubeAuthError("YouTube OAuth token not found; run: .venv/bin/python scripts/authorize_youtube.py")
+        raise YouTubeAuthError("YouTube is not connected — open Settings and click Connect YouTube")
     if not settings.google_client_secrets.exists():
         raise YouTubeAuthError(f"OAuth client secrets file missing: {settings.google_client_secrets}")
     from google_auth_oauthlib.flow import InstalledAppFlow
@@ -77,6 +98,30 @@ def load_credentials(interactive: bool = False, timeout_seconds: int | None = No
         raise YouTubeAuthError("Google authorization timed out or was cancelled")
     _save_token(creds)
     return creds
+
+
+def check_credentials() -> str:
+    """Refresh the saved sign-in now (cheap). Returns 'ok', 'missing' or 'expired'."""
+    if not settings.google_token_file.exists():
+        return "expired" if _expired_token_path().exists() else "missing"
+    try:
+        from google.auth.transport.requests import Request
+        from google.oauth2.credentials import Credentials
+        creds = Credentials.from_authorized_user_file(str(settings.google_token_file), SCOPES)
+        if creds.refresh_token:
+            creds.refresh(Request())
+            _save_token(creds)
+        return "ok"
+    except Exception as e:  # noqa: BLE001
+        if "invalid_grant" in str(e):
+            try:
+                settings.google_token_file.replace(_expired_token_path())
+            except OSError:
+                pass
+            log.error("YouTube sign-in expired or was revoked by Google: %s", e)
+            return "expired"
+        log.warning("Could not check the YouTube sign-in (will try again later): %s", e)
+        return "ok"
 
 
 def _save_token(creds) -> None:
@@ -246,8 +291,10 @@ class YouTubeService:
 
     # ----------------------------------------------------------------- upload
     def find_existing_upload(self, source_video_id: str, uploads_playlist: str | None = None, scan: int = 100,
-                             clip_start: float | None = None, clip_end: float | None = None) -> str | None:
-        """Return the ID of an already-uploaded Short made from this exact segment of the source, if any."""
+                             clip_start: float | None = None, clip_end: float | None = None,
+                             title: str | None = None) -> str | None:
+        """Return the ID of an already-uploaded Short for this segment (same exact title, or the marker tag
+        older versions of the app added), so a retry after a crash never uploads twice."""
         if not uploads_playlist:
             uploads_playlist = self.my_channel()["uploads_playlist"]
         tag = source_tag(source_video_id, clip_start, clip_end)
@@ -266,8 +313,9 @@ class YouTubeService:
             resp = with_retries(lambda: self.data.videos().list(part="snippet", id=",".join(chunk)).execute(),
                                 "videos.list(dup-check)")
             for it in resp.get("items", []):
-                tags = [t.lower() for t in it.get("snippet", {}).get("tags", []) or []]
-                if tag in tags:
+                sn = it.get("snippet", {})
+                tags = [t.lower() for t in sn.get("tags", []) or []]
+                if tag in tags or (title and sn.get("title", "").strip() == title.strip()[:100]):
                     return it["id"]
         return None
 
@@ -278,7 +326,7 @@ class YouTubeService:
             "snippet": {
                 "title": title[:100],
                 "description": description[:5000],
-                "tags": (tags + [source_tag(source_video_id, clip_start, clip_end)])[:30],
+                "tags": clean_tags(tags)[:30],
                 "categoryId": settings.youtube_category_id,
             },
             "status": {

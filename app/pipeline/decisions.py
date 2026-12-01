@@ -162,7 +162,7 @@ DESCRIPTION — plain text, 3 short blocks separated by blank lines, 250–600 c
 3. A short call to action (listen to the full track, subscribe).
 Do NOT include URLs or hashtags in the description; the app adds the full-track link and hashtags itself.
 
-HASHTAGS — 5 to 8 total, each starting with '#', no spaces, no duplicates. #Shorts first, then the artist, the track,
+HASHTAGS — 5 to 8 total, each '#' followed by plain words only (letters, no numbers, IDs or codes), no spaces, no duplicates. #Shorts first, then the artist, the track,
 and 3–5 accurate genre or mood tags drawn from the supplied evidence. No spammy tags (#viral, #fyp, #trending).
 
 Also give a short strategy_explanation. Only reference trends that appear in the supplied evidence.

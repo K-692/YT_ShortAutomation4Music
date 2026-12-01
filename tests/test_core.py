@@ -130,7 +130,25 @@ def test_upload_body_always_private():
     assert body["status"]["privacyStatus"] == "private"
     assert "publishAt" not in body["status"]
     assert len(body["snippet"]["title"]) == 100
-    assert "iksrcabc_123" in body["snippet"]["tags"]
+    assert not any("iksrc" in t or any(ch.isdigit() for ch in t) for t in body["snippet"]["tags"])
+
+
+def test_tags_and_hashtags_are_plain_words():
+    from app.pipeline.schemas import MetadataResult
+    from app.pipeline.youtube_api import clean_tags
+    assert clean_tags(["#lofi", "chill 2024", "Late Night", "lofi", "123"]) == ["lofi", "chill", "Late Night"]
+    m = MetadataResult(title_options=["a"], recommended_title="a", description="d", strategy_explanation="s",
+                       hashtags=["#Shorts", "#IamKrish", "#vibes2024", "#abc_123", "#123", "#Lo-Fi"])
+    assert m.hashtags == ["#Shorts", "#IamKrish", "#vibes", "#abc", "#LoFi"]
+
+
+def test_expired_sign_in_is_detected_and_moved_aside(monkeypatch, tmp_path):
+    from app.pipeline import youtube_api
+    token = tmp_path / "token.json"
+    monkeypatch.setattr(settings, "google_token_file", token)
+    assert youtube_api.check_credentials() == "missing"
+    (tmp_path / "token.expired.json").write_text("{}")
+    assert youtube_api.check_credentials() == "expired"
 
 
 def test_upload_refuses_non_private(tmp_path):

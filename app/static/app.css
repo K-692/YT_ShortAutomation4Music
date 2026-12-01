@@ -166,3 +166,4 @@ input:focus, select:focus { outline: none; border-color: var(--muted); }
 .stages li:not(:last-child)::after { content: "→"; margin-left: 8px; margin-right: -8px; color: var(--muted); opacity: .7; font-size: 14px; }
 .stages li { position: relative; background: none; padding: 0; gap: 6px; }
 .stages li > span { display: inline-flex; align-items: center; gap: 6px; background: var(--soft); padding: 3px 9px; border-radius: 99px; }
+.row-warn { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

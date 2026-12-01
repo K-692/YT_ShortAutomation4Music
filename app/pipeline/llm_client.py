@@ -139,11 +139,12 @@ class LLMClient:
 
         structured = self._structured_supported  # may drop to False for this call only
         effort = settings.llm_effort
+        max_tokens = settings.llm_max_tokens
         for attempt in range(max_repairs + 2):  # +1 spare for the switch to prompt-enforced JSON
             sys_prompt = system
             body: dict = {
                 "model": settings.groq_model,
-                "max_completion_tokens": settings.llm_max_tokens,
+                "max_completion_tokens": max_tokens,
                 "reasoning_effort": effort,
             }
             if structured:
@@ -156,6 +157,15 @@ class LLMClient:
             try:
                 resp = self.client.create(body)
             except GroqAPIError as e:
+                m = re.search(r"Limit (\d+), Requested (\d+)", e.message)
+                if e.status == 413 and m and max_tokens > 1200:
+                    # Free-tier tokens-per-minute cap: prompt + answer budget was too big. Shrink the answer budget.
+                    over = int(m.group(2)) - int(m.group(1))
+                    max_tokens = max(1000, max_tokens - over - 200)
+                    effort = "low" if max_tokens < 3000 else effort
+                    log.warning("Request %d tokens over the per-minute limit; retrying with a %d-token answer budget",
+                                over, max_tokens)
+                    continue
                 if structured and e.status == 400 and any(
                         k in e.message for k in ("json_schema", "response_format", "schema")):
                     log.warning("Structured output rejected by API (%s); falling back to prompt-enforced JSON", e)

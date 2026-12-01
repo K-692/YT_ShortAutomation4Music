@@ -68,11 +68,10 @@ class MetadataResult(BaseModel):
     def _tags(cls, v: list[str]) -> list[str]:
         cleaned = []
         for t in v:
-            t = t.strip().replace(" ", "")
+            t = "".join(ch for ch in t if ch.isalpha())  # plain words only: no digits, codes or symbols
             if not t:
                 continue
-            if not t.startswith("#"):
-                t = "#" + t
+            t = "#" + t
             if t.lower() not in {c.lower() for c in cleaned}:
                 cleaned.append(t)
         if not cleaned:

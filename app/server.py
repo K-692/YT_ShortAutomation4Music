@@ -69,6 +69,30 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
     yt_auth: dict[str, Any] = {"state": "idle", "message": ""}
 
     watch = TabWatch()
+    loop_ref: dict[str, Any] = {}
+
+    async def _auth_watch() -> None:
+        """Check the YouTube sign-in at start-up and every 6 h, so an expired sign-in is noticed (and
+        reported) long before a scheduled upload needs it."""
+        from .pipeline.youtube_api import check_credentials
+        last = None
+        while True:
+            state = await asyncio.to_thread(check_credentials)
+            if state == "expired" and last != "expired":
+                runner.deps.notify("YouTube sign-in expired",
+                                   "Open the Shorts dashboard and click Reconnect YouTube.")
+            if state != last:
+                manager.publish_status()
+            last = state
+            await asyncio.sleep(6 * 3600)
+
+    def _retry_after_reconnect() -> None:
+        """A live run that failed only because the sign-in expired is retried as soon as YouTube is reconnected."""
+        last = next((r for r in db.list_runs(10) if r["status"] in ("succeeded", "failed")), None)
+        if last and last["status"] == "failed" and not last["dry_run"] and \
+                (last.get("error") or "").startswith("YouTubeAuthError") and loop_ref.get("loop"):
+            log.info("YouTube reconnected — retrying run #%d", last["id"])
+            asyncio.run_coroutine_threadsafe(manager.start_run("retry", retry_of=last["id"]), loop_ref["loop"])
 
     async def _tab_watchdog() -> None:
         while True:
@@ -82,6 +106,7 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         bus.bind_loop(asyncio.get_running_loop())
+        loop_ref["loop"] = asyncio.get_running_loop()
         n = db.mark_interrupted_runs()
         if n:
             log.warning("Marked %d interrupted run(s) from a previous session as failed", n)
@@ -97,9 +122,11 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
         if not settings.is_configured:
             log.warning("Setup required: open the dashboard → Setup to add your channel and Groq API key")
         watchdog_task = asyncio.create_task(_tab_watchdog()) if start_scheduler else None
+        auth_task = asyncio.create_task(_auth_watch()) if start_scheduler else None
         yield
-        if watchdog_task:
-            watchdog_task.cancel()
+        for t in (watchdog_task, auth_task):
+            if t:
+                t.cancel()
         log.info("Shutting down gracefully…")
         await manager.shutdown()
 
@@ -136,7 +163,11 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
             warnings.append("Setup: add your YouTube channel URL (Setup → YouTube channel).")
         if not settings.groq_api_key:
             warnings.append("Setup: add your Groq API key — the model makes every decision (Setup → AI model).")
-        if settings.is_configured and not settings.google_token_file.exists():
+        yt_expired = (not settings.google_token_file.exists()
+                      and settings.google_token_file.with_name("token.expired.json").exists())
+        if yt_expired:
+            pass  # shown as its own banner with a Reconnect button
+        elif settings.is_configured and not settings.google_token_file.exists():
             warnings.append("YouTube not connected — analytics unavailable and uploads impossible "
                             "(Setup → YouTube API access → Connect YouTube).")
         tools = tool_status()
@@ -155,7 +186,7 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
             "active_run": _public_run(active),
             "stages": [{"name": n, "label": l} for n, l in STAGES],
             "config": settings.public_summary(),
-            "youtube_auth": dict(yt_auth, connected=settings.google_token_file.exists(),
+            "youtube_auth": dict(yt_auth, connected=settings.google_token_file.exists(), expired=yt_expired,
                                  client_secret_present=settings.google_client_secrets.exists()),
             "secret_backend": store.secrets.backend,
             "tools": tools,
@@ -305,6 +336,8 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
                 ch = YouTubeService(creds=creds).my_channel()
                 yt_auth.update(state="connected", message=f"Connected as “{ch['title']}”")
                 log.info("YouTube connected: %s (%s)", ch["title"], ch["id"])
+                settings.google_token_file.with_name("token.expired.json").unlink(missing_ok=True)
+                _retry_after_reconnect()
             except Exception as e:
                 yt_auth.update(state="error", message=str(e)[:300])
                 log.error("YouTube connection failed: %s", e)

@@ -159,6 +159,10 @@ class PipelineRunner:
             if not settings.groq_api_key:
                 raise SkipRun("Setup required: add your Groq API key in the dashboard's Setup section",
                               needs_attention=True)
+            if not dry_run and not settings.google_token_file.exists() and \
+                    settings.google_token_file.with_name("token.expired.json").exists():
+                raise YouTubeAuthError("YouTube sign-in expired — open the dashboard and click Reconnect YouTube. "
+                                       "This Short is retried automatically after you reconnect.")
             resume = self._resume_state(run)
             if resume:
                 self._from_upload(run_id, resume, dry_run)
@@ -542,7 +546,8 @@ class PipelineRunner:
             if expected and me["id"] != expected:
                 raise YouTubeAuthError(f"Authorized channel {me['id']} ({me['title']}) is not the target channel {expected}")
             existing = self.yt.find_existing_upload(source_id, me["uploads_playlist"],
-                                                    clip_start=c_start, clip_end=c_end)
+                                                    clip_start=c_start, clip_end=c_end,
+                                                    title=metadata["recommended_title"])
             body = YouTubeService.build_upload_body(metadata["recommended_title"],
                                                     _compose_description(metadata, source_id),
                                                     [h.lstrip("#") for h in metadata["hashtags"]], source_id,

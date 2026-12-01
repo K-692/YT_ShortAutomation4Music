@@ -141,7 +141,7 @@ class FakeYouTube:
     def my_channel(self):
         return {"id": CHANNEL_ID, "title": "Test", "custom_url": "@test", "uploads_playlist": "UUtest", "statistics": {}}
 
-    def find_existing_upload(self, source_id, playlist=None, scan=100, clip_start=None, clip_end=None):
+    def find_existing_upload(self, source_id, playlist=None, scan=100, clip_start=None, clip_end=None, title=None):
         return None
 
     def upload_video(self, path, body, progress_cb=None):
