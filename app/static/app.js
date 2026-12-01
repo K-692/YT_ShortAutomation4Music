@@ -117,7 +117,8 @@ async function loadStatus() {
   mode.className = "mode" + (s.dry_run ? "" : " live");
   $("#warnings").innerHTML = (s.youtube_auth?.expired
       ? `<div class="warn row-warn"><span>YouTube sign-in expired. Reconnect to keep uploading — the failed Short is retried automatically.</span>
-         <button class="btn small primary" data-yt="connect" type="button" ${s.youtube_auth.state === "waiting" ? "disabled" : ""}>${s.youtube_auth.state === "waiting" ? "Waiting for Google…" : "Reconnect YouTube"}</button></div>` : "")
+         <button class="btn small primary" data-yt="connect" type="button" ${s.youtube_auth.state === "waiting" ? "disabled" : ""}>${s.youtube_auth.state === "waiting" ? "Waiting for Google…" : "Reconnect YouTube"}</button></div>
+         ${s.youtube_auth.state === "waiting" && s.youtube_auth.url ? `<div class="warn">No sign-in window? <a href="${esc(s.youtube_auth.url)}" target="_blank" rel="noopener">Open the Google sign-in page</a> and finish there.</div>` : ""}` : "")
     + s.warnings.map((w) => `<div class="warn">${esc(w)}</div>`).join("");
   $("#channel-label").textContent = s.config.channel_title || "";
   $("#setup-dot").hidden = s.config.configured;

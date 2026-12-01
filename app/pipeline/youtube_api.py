@@ -57,7 +57,8 @@ def _expired_token_path() -> Path:
     return settings.google_token_file.with_name("token.expired.json")
 
 
-def load_credentials(interactive: bool = False, timeout_seconds: int | None = None):
+def load_credentials(interactive: bool = False, timeout_seconds: int | None = None,
+                     on_url: Callable[[str], None] | None = None):
     from google.auth.exceptions import RefreshError
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
@@ -91,6 +92,14 @@ def load_credentials(interactive: bool = False, timeout_seconds: int | None = No
     from google_auth_oauthlib.flow import InstalledAppFlow
 
     flow = InstalledAppFlow.from_client_secrets_file(str(settings.google_client_secrets), SCOPES)
+    if on_url:  # let the dashboard show the sign-in link too, in case the browser window didn't come up
+        _orig = flow.authorization_url
+
+        def _capture(**kw):
+            url, state = _orig(**kw)
+            on_url(url)
+            return url, state
+        flow.authorization_url = _capture
     creds = flow.run_local_server(host="localhost", port=0, open_browser=True, timeout_seconds=timeout_seconds,
                                   authorization_prompt_message="Opening browser for Google authorization...",
                                   success_message="Authorization complete. You can close this tab and return to the dashboard.")

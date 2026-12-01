@@ -332,14 +332,15 @@ def create_app(db: Database | None = None, bus: EventBus | None = None, deps: De
         def worker():
             from .pipeline.youtube_api import YouTubeService, load_credentials
             try:
-                creds = load_credentials(interactive=True, timeout_seconds=300)
+                creds = load_credentials(interactive=True, timeout_seconds=600,
+                                         on_url=lambda u: (yt_auth.update(url=u), manager.publish_status()))
                 ch = YouTubeService(creds=creds).my_channel()
-                yt_auth.update(state="connected", message=f"Connected as “{ch['title']}”")
+                yt_auth.update(state="connected", message=f"Connected as “{ch['title']}”", url=None)
                 log.info("YouTube connected: %s (%s)", ch["title"], ch["id"])
                 settings.google_token_file.with_name("token.expired.json").unlink(missing_ok=True)
                 _retry_after_reconnect()
             except Exception as e:
-                yt_auth.update(state="error", message=str(e)[:300])
+                yt_auth.update(state="error", message=str(e)[:300], url=None)
                 log.error("YouTube connection failed: %s", e)
             finally:
                 manager.publish_status()
